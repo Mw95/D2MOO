@@ -124,10 +124,21 @@ Server types:
 
 ## Client
 
-The panel gets one doll page per loadout. It reuses the inventory's equipment layout and empty-slot art (helm, amulet,
-armor, weapons with both tabs, rings, belt, boots, gloves) and adds a row of four mercenary locations. Held items are
-drawn normally, items held elsewhere ghosted. Hovering shows the game's item tooltip. For a ghost, a line says where
-the item is.
+The panel sits in the left half of the screen, where the stash goes, and the inventory opens beside it, so items can
+be carried between the two. It shows one doll page per loadout:
+
+* the inventory's own equipment art and layout (`gpImgInvCharPanel` frames 4 and 5, `gInvBodyLocRects`), moved to the
+  left half, with the empty-slot art; the band above the hands switches between the two weapon sets, as in the
+  inventory;
+* a row of tabs for the five loadouts (an asterisk marks the active one);
+* a row with the mercenary's four locations;
+* Save, Load, Rename and Clear for the shown loadout, and a report line.
+
+Every item comes as `ITEM_DATA` and becomes a client item unit of its own, with ids no server unit uses (from
+0xF0000000), socketed items in their parent's inventory. A further item unit, the holder, keeps the parents in its
+inventory, so `INV_DrawItemDescription` shows the game's own tooltip for them. Held items are drawn normally. Items
+held elsewhere are dimmed, and a line under the location says where they are. The active loadout's worn items are its
+own and are not dimmed.
 
 At the object, a click with an item on the cursor sends Put, and a click on a held item with an empty cursor sends
-Take. Load, Save, Rename and Clear stay as they were.
+Take. Opened with K, the dolls can only be looked at. The active loadout's doll cannot be edited.
