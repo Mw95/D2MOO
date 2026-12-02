@@ -182,9 +182,13 @@ be carried between the two. It shows one doll page per loadout:
 * the inventory's own equipment art and layout (`gpImgInvCharPanel` frames 4 and 5, `gInvBodyLocRects`), moved to the
   left half, with the empty-slot art; the band above the hands switches between the two weapon sets, as in the
   inventory;
-* a row of tabs for the five loadouts (an asterisk marks the active one);
-* a row with the mercenary's four locations;
-* Save, Load, Rename and Clear for the shown loadout, and a report line.
+* a row of tabs for the five player loadouts (an asterisk marks the active one);
+* five small tabs for the mercenary loadouts ("M1".."M5", one above the other, an asterisk for the active one, green for
+  the one the shown player loadout links), and beside them the shown mercenary loadout's four locations;
+* Save, Load, Rename and Clear for the **focused** loadout: the kind whose tab or doll was clicked last (its selected
+  tab is lit brighter); Link (Unlink) toggles whether the shown player loadout loads the shown mercenary loadout;
+* a report line. With the mouse on a tab it says what the loadout is (a mercenary loadout's name and type, a player
+  loadout's link).
 
 Every item comes as `ITEM_DATA` and becomes a client item unit of its own, with ids no server unit uses (from
 0xF0000000), socketed items in their parent's inventory. A further item unit, the holder, keeps the parents in its
@@ -193,7 +197,7 @@ held elsewhere are dimmed, and a line under the location says where they are. Th
 own and are not dimmed.
 
 At the object, a click with an item on the cursor sends Put, and a click on a held item with an empty cursor sends
-Take. Opened with K, the dolls can only be looked at. The active loadout's doll cannot be edited.
+Take. Opened with K, the dolls can only be looked at. The active loadouts' dolls cannot be edited.
 
 While the panel is open the client compares the item ids worn by the player and the mercenary each frame; when they
 change it asks for a refresh (at most every 250 ms). The armory's item units are freed when the game ends, before the
