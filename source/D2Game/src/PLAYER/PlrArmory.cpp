@@ -15,8 +15,15 @@
 #include <D2DataTbls.h>
 #include <Units/Units.h>
 
+#include <D2Dungeon.h>
+
 #include "GAME/Clients.h"
+#include "GAME/SCmd.h"
+#include "PLAYER/Player.h"
 #include "PLAYER/PlayerPets.h"
+#include "PLAYER/PlayerStats.h"
+#include "PLAYER/PlrTrade.h"
+#include "SKILLS/Skills.h"
 #include "PLAYER/PlrSave2.h"
 #include "UNIT/SUnit.h"
 
@@ -406,6 +413,286 @@ D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2UnitStrc* pPlayer, int32_t nSlot
     }
 
     return ARMORY_RESULT_OK;
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Load: stat and skill points
+
+static D2SkillsTxt* PLRARMORY_GetSkillsTxtRecord(int32_t nSkillId)
+{
+    if (nSkillId < 0 || nSkillId >= sgptDataTables->nSkillsTxtRecordCount)
+    {
+        return nullptr;
+    }
+
+    return &sgptDataTables->pSkillsTxt[nSkillId];
+}
+
+static int32_t PLRARMORY_GetHardSkillLevel(D2UnitStrc* pPlayer, int32_t nSkillId)
+{
+    D2SkillStrc* pSkill = SKILLS_GetSkillById(pPlayer, nSkillId, -1);
+    return pSkill ? SKILLS_GetSkillLevel(pPlayer, pSkill, 0) : 0;
+}
+
+// Skill points a level of the skill costs, as SKILLS_TryIncreaseSkillLevel charges them (1 in the 1.10 data).
+static int32_t PLRARMORY_GetSkillPointCost(D2UnitStrc* pPlayer, int32_t nSkillId, int32_t nLevel)
+{
+    D2SkillsTxt* pSkillsTxtRecord = PLRARMORY_GetSkillsTxtRecord(nSkillId);
+    if (!pSkillsTxtRecord || pSkillsTxtRecord->dwSkPoints == (uint32_t)-1)
+    {
+        return 1;
+    }
+
+    return std::max(0, SKILLS_EvaluateSkillFormula(pPlayer, pSkillsTxtRecord->dwSkPoints, nSkillId, nLevel));
+}
+
+// Put Strength, Dexterity, Vitality and Energy back to the class's starting values and every point in STAT_STATPTS.
+// Life, mana and stamina lose what PLAYERSTATS_SpendStatPoint gave for the points. Level and quest points alike come
+// back, without reading the quest flags: they were either spent in these four or are still in STAT_STATPTS.
+static void PLRARMORY_ResetStatPoints(D2UnitStrc* pPlayer, D2CharStatsTxt* pCharStatsTxtRecord)
+{
+    const int32_t nStatIds[ARMORY_STAT_COUNT] = { STAT_STRENGTH, STAT_DEXTERITY, STAT_VITALITY, STAT_ENERGY };
+    const int32_t nStatBases[ARMORY_STAT_COUNT] = { pCharStatsTxtRecord->nStr, pCharStatsTxtRecord->nDex, pCharStatsTxtRecord->nVit, pCharStatsTxtRecord->nInt };
+
+    int32_t nRefund = 0;
+    for (int32_t i = 0; i < ARMORY_STAT_COUNT; ++i)
+    {
+        const int32_t nSpent = STATLIST_GetUnitBaseStat(pPlayer, nStatIds[i], 0) - nStatBases[i];
+        if (nSpent <= 0)
+        {
+            continue;
+        }
+
+        STATLIST_SetUnitStat(pPlayer, nStatIds[i], nStatBases[i], 0);
+        nRefund += nSpent;
+
+        if (nStatIds[i] == STAT_VITALITY)
+        {
+            STATLIST_AddUnitStat(pPlayer, STAT_MAXHP, -nSpent * (pCharStatsTxtRecord->nLifePerVitality << 6), 0);
+            STATLIST_AddUnitStat(pPlayer, STAT_MAXSTAMINA, -nSpent * (pCharStatsTxtRecord->nStaminaPerVitality << 6), 0);
+        }
+        else if (nStatIds[i] == STAT_ENERGY)
+        {
+            STATLIST_AddUnitStat(pPlayer, STAT_MAXMANA, -nSpent * (pCharStatsTxtRecord->nManaPerMagic << 6), 0);
+        }
+    }
+
+    STATLIST_AddUnitStat(pPlayer, STAT_STATPTS, nRefund, 0);
+}
+
+// Spend the slot's stat points through PLAYERSTATS_SpendStatPoint, as the client's 0x3A does. Returns what could not be spent.
+static int32_t PLRARMORY_SpendStatPoints(D2UnitStrc* pPlayer, const D2ArmorySlotStrc* pSlot)
+{
+    const int32_t nStatIds[ARMORY_STAT_COUNT] = { STAT_STRENGTH, STAT_DEXTERITY, STAT_VITALITY, STAT_ENERGY };
+
+    int32_t nMissing = 0;
+    for (int32_t i = 0; i < ARMORY_STAT_COUNT; ++i)
+    {
+        for (int32_t nPoint = 0; nPoint < pSlot->nStatPoints[i]; ++nPoint)
+        {
+            if (!PLAYERSTATS_SpendStatPoint(pPlayer, nStatIds[i]))
+            {
+                nMissing += pSlot->nStatPoints[i] - nPoint;
+                break;
+            }
+        }
+    }
+
+    return nMissing;
+}
+
+// Put every class skill back to hard level 0 and every point in STAT_SKILLPTS. The skills stay in the skill list at
+// level 0 (as a skill only given by items is), so selected skills and +skill items keep finding them.
+static void PLRARMORY_ResetSkillPoints(D2UnitStrc* pPlayer, D2ClientStrc* pClient)
+{
+    const int32_t nClassId = pPlayer->dwClassId;
+    const int32_t nSkillCount = SKILLS_GetPlayerSkillCount(nClassId);
+
+    int32_t nRefund = 0;
+    for (int32_t i = 0; i < nSkillCount; ++i)
+    {
+        const int32_t nSkillId = SKILLS_GetClassSkillId(nClassId, i);
+        const int32_t nLevel = PLRARMORY_GetHardSkillLevel(pPlayer, nSkillId);
+        if (nLevel <= 0)
+        {
+            continue;
+        }
+
+        for (int32_t nPreviousLevel = 0; nPreviousLevel < nLevel; ++nPreviousLevel)
+        {
+            nRefund += PLRARMORY_GetSkillPointCost(pPlayer, nSkillId, nPreviousLevel);
+        }
+
+        SKILLS_AssignSkill(pPlayer, nSkillId, 0, 0, __FILE__, __LINE__);
+
+        const int16_t nPassiveState = SKILLS_GetPassiveState(nSkillId);
+        if (nPassiveState)
+        {
+            STATES_ToggleState(pPlayer, nPassiveState, 0);
+        }
+
+        D2GAME_PACKETS_SendPacket0x21_UpdateSkills_6FC3DB50(pClient, pPlayer, (WORD)nSkillId, 0, 0);
+    }
+
+    STATLIST_AddUnitStat(pPlayer, STAT_SKILLPTS, nRefund, 0);
+}
+
+// Raise the class skills to the slot's levels a point at a time, with the checks of the client's 0x3B (class skill,
+// required skills, required level, max level). Passes repeat until nothing moves, so prerequisites come first whatever
+// their order in the class list. Returns the points the slot asked for and could not get.
+static int32_t PLRARMORY_SpendSkillPoints(D2UnitStrc* pPlayer, const D2ArmorySlotStrc* pSlot)
+{
+    const int32_t nClassId = pPlayer->dwClassId;
+    const int32_t nSkillCount = std::min(SKILLS_GetPlayerSkillCount(nClassId), ARMORY_SKILL_COUNT);
+
+    int32_t bProgress = 1;
+    while (bProgress)
+    {
+        bProgress = 0;
+        for (int32_t i = 0; i < nSkillCount; ++i)
+        {
+            const int32_t nSkillId = SKILLS_GetClassSkillId(nClassId, i);
+            D2SkillsTxt* pSkillsTxtRecord = PLRARMORY_GetSkillsTxtRecord(nSkillId);
+            if (!pSkillsTxtRecord)
+            {
+                continue;
+            }
+
+            const int32_t nMaxLevel = pSkillsTxtRecord->wMaxLvl > 0 ? pSkillsTxtRecord->wMaxLvl : 20;
+            const int32_t nTarget = std::min<int32_t>(pSlot->nSkillPoints[i], nMaxLevel);
+            if (PLRARMORY_GetHardSkillLevel(pPlayer, nSkillId) >= nTarget)
+            {
+                continue;
+            }
+
+            if (!D2GAME_CheckSkillIfUnitsClassSkill_6FD11B50(pPlayer, nSkillId) || !SKILLS_CheckRequiredSkills(pPlayer, nSkillId) || !SKILLS_CheckRequiredAttributes(pPlayer, nSkillId))
+            {
+                continue;
+            }
+
+            if (SKILLS_TryIncreaseSkillLevel(pPlayer, nSkillId))
+            {
+                bProgress = 1;
+            }
+        }
+    }
+
+    int32_t nMissing = 0;
+    for (int32_t i = 0; i < nSkillCount; ++i)
+    {
+        nMissing += std::max(0, pSlot->nSkillPoints[i] - PLRARMORY_GetHardSkillLevel(pPlayer, SKILLS_GetClassSkillId(nClassId, i)));
+    }
+
+    SKILLS_RefreshPassiveSkills(pPlayer);
+    return nMissing;
+}
+
+// Current life, mana and stamina no higher than their new maximum, and life above 0 for a living character.
+static void PLRARMORY_ClampVitals(D2UnitStrc* pPlayer)
+{
+    const int32_t nMaxHp = STATLIST_GetMaxLifeFromUnit(pPlayer);
+    const int32_t nHp = STATLIST_UnitGetStatValue(pPlayer, STAT_HITPOINTS, 0);
+    STATLIST_SetUnitStat(pPlayer, STAT_HITPOINTS, std::max(std::min(nHp, nMaxHp), std::min(nMaxHp, 256)), 0);
+
+    const int32_t nMaxMana = STATLIST_GetMaxManaFromUnit(pPlayer);
+    if (STATLIST_UnitGetStatValue(pPlayer, STAT_MANA, 0) > nMaxMana)
+    {
+        STATLIST_SetUnitStat(pPlayer, STAT_MANA, nMaxMana, 0);
+    }
+
+    const int32_t nMaxStamina = STATLIST_GetMaxStaminaFromUnit(pPlayer);
+    if (STATLIST_UnitGetStatValue(pPlayer, STAT_STAMINA, 0) > nMaxStamina)
+    {
+        STATLIST_SetUnitStat(pPlayer, STAT_STAMINA, nMaxStamina, 0);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Load
+
+D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlayer)
+{
+    if (!pGame->bExpansion)
+    {
+        return ARMORY_RESULT_NO_EXPANSION;
+    }
+
+    if (!DUNGEON_IsRoomInTown(UNITS_GetRoom(pPlayer)))
+    {
+        return ARMORY_RESULT_NOT_IN_TOWN;
+    }
+
+    if (SUNIT_IsDead(pPlayer) || UNITS_GetUsedSkill(pPlayer) || !pPlayer->pInventory || INVENTORY_GetCursorItem(pPlayer->pInventory)
+        || D2GAME_PLRTRADE_IsInteractingWithPlayer(pGame, pPlayer))
+    {
+        return ARMORY_RESULT_BUSY;
+    }
+
+    D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 0);
+    if (pArmory && pArmory->dwLastLoadTick && GetTickCount() - pArmory->dwLastLoadTick < ARMORY_LOAD_COOLDOWN_MS)
+    {
+        return ARMORY_RESULT_COOLDOWN;
+    }
+
+    return ARMORY_RESULT_OK;
+}
+
+D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport)
+{
+    *pReport = {};
+
+    D2ArmorySlotStrc* pSlot = PLRARMORY_GetSlot(pPlayer, nSlot, 0);
+    if (nSlot < 0 || nSlot >= ARMORY_SLOT_COUNT)
+    {
+        pReport->nResult = ARMORY_RESULT_BAD_SLOT;
+        return pReport->nResult;
+    }
+
+    if (!pSlot || !pSlot->bUsed)
+    {
+        pReport->nResult = ARMORY_RESULT_EMPTY_SLOT;
+        return pReport->nResult;
+    }
+
+    pReport->nResult = PLRARMORY_CanLoad(pGame, pPlayer);
+    if (pReport->nResult != ARMORY_RESULT_OK)
+    {
+        return pReport->nResult;
+    }
+
+    D2CharStatsTxt* pCharStatsTxtRecord = PLRSAVE2_GetCharStatsTxtRecord(pPlayer->dwClassId);
+    if (!pCharStatsTxtRecord)
+    {
+        pReport->nResult = ARMORY_RESULT_BAD_SLOT;
+        return pReport->nResult;
+    }
+
+    D2ClientStrc* pClient = SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__);
+    D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(pClient, 1);
+    pArmory->dwLastLoadTick = GetTickCount();
+    if (!pArmory->dwLastLoadTick)
+    {
+        pArmory->dwLastLoadTick = 1;
+    }
+
+    // The slot may be changed by nothing below, but work on a copy all the same.
+    const D2ArmorySlotStrc tSlot = *pSlot;
+
+    // Points first, so the requirements of the items equipped afterwards see the final attributes.
+    PLRARMORY_ResetStatPoints(pPlayer, pCharStatsTxtRecord);
+    PLRARMORY_ResetSkillPoints(pPlayer, pClient);
+    pReport->nUnspentStatPoints = (uint16_t)PLRARMORY_SpendStatPoints(pPlayer, &tSlot);
+    pReport->nUnspentSkillPoints = (uint16_t)PLRARMORY_SpendSkillPoints(pPlayer, &tSlot);
+    PLAYERPETS_UpdatePetLimits(pGame, pPlayer);
+
+    PLRARMORY_ClampVitals(pPlayer);
+
+    if (pReport->nUnspentStatPoints || pReport->nUnspentSkillPoints)
+    {
+        pReport->nResult = ARMORY_RESULT_PARTIAL;
+    }
+
+    return pReport->nResult;
 }
 
 #endif

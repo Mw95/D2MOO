@@ -81,6 +81,18 @@ enum D2ArmoryLocationStatus : uint8_t
 	ARMORY_LOC_NO_MERC,					// the loadout has mercenary items but there is no living mercenary
 };
 
+// What a load did, sent back to the client.
+struct D2ArmoryLoadReportStrc
+{
+	D2ArmoryResult nResult;
+	uint8_t nPlayerLocs[ARMORY_PLAYER_LOCS];	// D2ArmoryLocationStatus
+	uint8_t nMercLocs[ARMORY_MERC_LOCS];		// D2ArmoryLocationStatus
+	uint16_t nUnspentStatPoints;				// left unspent because the loadout asks for more than the character has
+	uint16_t nUnspentSkillPoints;
+};
+
+constexpr uint32_t ARMORY_LOAD_COOLDOWN_MS = 2000;
+
 // The armory of a client, nullptr when it has none and bCreate is false.
 D2ArmoryStrc* __fastcall PLRARMORY_GetArmory(D2ClientStrc* pClient, int32_t bCreate);
 // Forget the client's armory. Called when the client leaves its game.
@@ -96,6 +108,11 @@ void __fastcall PLRARMORY_ReadSaveSection(D2ClientStrc* pClient, uint8_t** ppSec
 D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, const char* szName);
 D2ArmoryResult __fastcall PLRARMORY_RenameSlot(D2UnitStrc* pPlayer, int32_t nSlot, const char* szName);
 D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2UnitStrc* pPlayer, int32_t nSlot);
+
+// Check that pPlayer may load a loadout now (town, alive, idle, cooldown).
+D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlayer);
+// Load slot nSlot: equipment, stat and skill allocation, bindings. Best effort: pReport says what could not be done.
+D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport);
 
 // The persistent armory id of an item, 0 if it has none.
 uint32_t __fastcall PLRARMORY_GetItemId(D2UnitStrc* pItem);
