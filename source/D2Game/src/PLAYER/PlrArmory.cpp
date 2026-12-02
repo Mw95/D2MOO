@@ -797,7 +797,8 @@ static int32_t PLRARMORY_UnequipMercItem(D2GameStrc* pGame, D2UnitStrc* pPlayer,
     return 0;
 }
 
-// Items worn at locations where the loadout wants something else (or nothing) go to the stash or the inventory.
+// Every item worn at the locations goes to the stash or the inventory, the loadout's own included (they are equipped
+// again by PLRARMORY_EquipPlayerLocations).
 // Locations nFirst..nLast of the player, against the loadout's ids for nFirstTarget.. (the switch set is handled
 // swapped into the hands).
 static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
@@ -816,12 +817,10 @@ static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPla
             continue;
         }
 
-        if (PLRARMORY_IsItem(pItem, pTargets[nBodyLoc - nFirst]))
-        {
-            continue;
-        }
-
-        if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nBodyLoc))
+        // The loadout's own item comes off too and is equipped again below, so everything it does on equip (auras,
+        // skills, sets) starts afresh after the respec. Without room for it, it simply stays where the loadout wants it.
+        const bool bWanted = PLRARMORY_IsItem(pItem, pTargets[nBodyLoc - nFirst]);
+        if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nBodyLoc) && !bWanted)
         {
             pStatus[nBodyLoc - nFirst] = ARMORY_LOC_NO_ROOM;
         }
@@ -892,12 +891,10 @@ static void PLRARMORY_UnequipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2Unit
             continue;
         }
 
-        if (PLRARMORY_IsItem(pItem, tTarget))
-        {
-            continue;
-        }
-
-        if (!PLRARMORY_UnequipMercItem(pGame, pPlayer, pMerc, gnArmoryMercBodyLocs[i]))
+        // As for the player: the loadout's own item comes off as well and is equipped again. Tested first: a failed
+        // unequip puts a copy back on the mercenary (D2GAME_MERCS_EquipItem_6FC88D10), and pItem is gone.
+        const bool bWanted = PLRARMORY_IsItem(pItem, tTarget);
+        if (!PLRARMORY_UnequipMercItem(pGame, pPlayer, pMerc, gnArmoryMercBodyLocs[i]) && !bWanted)
         {
             pStatus[i] = ARMORY_LOC_NO_ROOM;
         }
@@ -1235,8 +1232,9 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     // 0. End what the player's skills did before the respec (buffs and auras on everyone, summons below).
     PLRARMORY_RemoveSkillStates(pGame, pPlayer);
 
-    // 1. Take off what the loadout does not want: the player's first set and other locations, the switch set (swapped
-    //    into the hands, where its items take part in nothing until swapped back), then the mercenary.
+    // 1. Take everything off, the loadout's own items included, so that all of them are equipped again after the respec:
+    //    the player's first set and other locations, the switch set (swapped into the hands, where its items take part
+    //    in nothing until swapped back), then the mercenary (unless the loadout was saved without one).
     PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
 
     int32_t nItemStatus = 0;
