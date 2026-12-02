@@ -75,6 +75,11 @@ becomes active. Saving into an empty slot shares the worn items with A.
 The items S holds go to the stash, else the inventory. If they do not all fit, nothing moves and Clear is refused.
 Clearing the active loadout leaves none active.
 
+A held item whose bitstream no longer makes an item (a damaged save, or an item type removed from the data tables) is
+set aside: it moves to the armory's list of damaged items, which is kept in the save so it can be recovered by hand, and
+Clear reports that it did so (`ARMORY_RESULT_CLEARED_DAMAGED`). Put on such a location and Take of it are refused with
+`ARMORY_RESULT_DAMAGED_ITEM`, which points to Clear.
+
 ## Editing a doll by hand
 
 At the armory object only: the server remembers which object opened the panel and checks the player is still within
@@ -83,11 +88,14 @@ cannot be edited: it follows what you wear.
 
 * **Put**: the item on the cursor goes into the location. The check is the slot type only: the body location for the
   player (`ITEMS_CanItemBeEquipped`-like), and what the mercenary class may wear for its four locations. Stat
-  requirements are not checked. A two-handed weapon and an item in the other hand of the same set are refused. If the
+  requirements are not checked. Quest items are refused: the quests look for them on the character, so they never go
+  into a doll, and a load leaves them where they are. A two-handed weapon and an item in the other hand of the same set are refused. If the
   location held an item, the two change places and the held one comes to the cursor. If the location only referred to
   an item held elsewhere, the reference is replaced.
 * **Take**: the held item comes to the cursor, and the location becomes empty.
 * A ghosted item does nothing when clicked.
+* Put and Take carry a counter in szName[1], which the server ignores: the client drops a packet equal to the one it
+  sent in the last 200 ms, which would swallow a second Put or Take of the same location.
 
 ## Save file
 
@@ -97,7 +105,10 @@ The section is "AR", version 2. It follows the iron golem section, as before:
 'A' 'R'  version(2)  slot count  next item id (4)  active slot (1, 0xFF none)
 per slot:  D2ArmorySlotStrc (269 bytes, references and plan)
            held count (1), then per held item: location (1), length (2), bytes
+damaged items:  count (2), then per item: length (2), bytes
 ```
+
+A section that ends before the damaged list has none (it was written before they were kept).
 
 The .d2s header version becomes 97 (`ARMORY_D2S_VERSION`). D2MOO's reader takes 92..97 and treats 97 as 96 for
 everything of the original format, so the item bitstreams decode as before. The original game and servers without the
@@ -122,6 +133,13 @@ Server types:
   graphics and the game's own tooltip.
 * `OPEN_PANEL`: data[0] is 1 when opened at an armory object (editing allowed).
 
+`REQUEST_STATE` sends every slot again with every item bitstream; with szName[0] = `ARMORY_STATE_REFRESH` only the
+bitstreams that changed. The client sends the refresh when the worn equipment changes while the panel is open.
+
+The active loadout's doll shows what is worn now: per location, what the doll holds there, else the worn item (the
+player's, or the living mercenary's; without one, the mercenary locations show the saved references as for any other
+loadout). So it never shows a stale plan between saves and loads.
+
 ## Client
 
 The panel sits in the left half of the screen, where the stash goes, and the inventory opens beside it, so items can
@@ -142,3 +160,7 @@ own and are not dimmed.
 
 At the object, a click with an item on the cursor sends Put, and a click on a held item with an empty cursor sends
 Take. Opened with K, the dolls can only be looked at. The active loadout's doll cannot be edited.
+
+While the panel is open the client compares the item ids worn by the player and the mercenary each frame; when they
+change it asks for a refresh (at most every 250 ms). The armory's item units are freed when the game ends, before the
+client destroys all units, as freeing an item unlinks it from its parent's inventory.

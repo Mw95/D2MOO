@@ -93,6 +93,9 @@ struct D2ArmoryStrc
 	// A section of the save that could not be read, written back as it was so its items are not lost. The armory is
 	// unavailable meanwhile.
 	std::vector<uint8_t> tUnreadableSection;
+	// Held items whose bitstream no longer makes an item, set aside by Clear so the loadout can be emptied. Kept in the
+	// save, so they can be recovered by hand; the game never builds them.
+	std::vector<D2ArmoryHeldItem> tDamaged;
 };
 
 // A merc item reference whose nId means "the mercenary was not there when the loadout was saved: leave its equipment alone".
@@ -115,6 +118,8 @@ enum D2ArmoryResult : uint8_t
 	ARMORY_RESULT_WRONG_LOCATION,			// doll editing: the item does not go there
 	ARMORY_RESULT_NO_ACTIVE_SLOT,			// load: something worn has no doll to go to; save it into a loadout first
 	ARMORY_RESULT_UNAVAILABLE,			// the armory section of the save could not be read, or ItemStatCost.txt lacks the id row
+	ARMORY_RESULT_DAMAGED_ITEM,			// doll editing: the item held there cannot be built again; Clear sets it aside
+	ARMORY_RESULT_CLEARED_DAMAGED,			// clear: done, and damaged held items were set aside in the save
 };
 
 // Why a body location was not set as the loadout says. One byte per location in the load report.
@@ -164,7 +169,7 @@ constexpr uint8_t ARMORY_SERVER_PACKET = 0x12;
 
 enum D2ArmoryCommand : uint8_t
 {
-	ARMORY_CMD_REQUEST_STATE = 0,		// send every slot
+	ARMORY_CMD_REQUEST_STATE = 0,		// send every slot; szName[0] == ARMORY_STATE_REFRESH: only what changed
 	ARMORY_CMD_SAVE,
 	ARMORY_CMD_LOAD,
 	ARMORY_CMD_RENAME,
@@ -172,6 +177,11 @@ enum D2ArmoryCommand : uint8_t
 	ARMORY_CMD_DOLL_PUT,				// the cursor's item into doll location szName[0] (swapped with what the doll holds there)
 	ARMORY_CMD_DOLL_TAKE,				// what the doll holds at location szName[0] to the cursor
 };
+
+// ARMORY_CMD_REQUEST_STATE's szName[0]: the client still has the item bitstreams it was sent (the worn equipment changed
+// while the panel is open); otherwise all of them are sent again. The doll commands carry a counter in szName[1], so that
+// the client's filter of repeated packets lets two equal commands in a row through; the server ignores it.
+constexpr char ARMORY_STATE_REFRESH = 1;
 
 enum D2ArmoryServerPacketType : uint8_t
 {
