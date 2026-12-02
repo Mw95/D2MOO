@@ -797,16 +797,248 @@ static int32_t PLRARMORY_UnequipMercItem(D2GameStrc* pGame, D2UnitStrc* pPlayer,
     return 0;
 }
 
-// Every item worn at the locations goes to the stash or the inventory, the loadout's own included (they are equipped
-// again by PLRARMORY_EquipPlayerLocations).
-// Locations nFirst..nLast of the player, against the loadout's ids for nFirstTarget.. (the switch set is handled
-// swapped into the hands).
-static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Load: moving the items
+//
+// The player's cursor is the only place an item waits in. Every location of the loadout is set by one chain of moves:
+// the loadout's item comes to the cursor from wherever it is (stash, cube, inventory, another location of the player, the
+// mercenary) and is swapped with what is worn there; what comes back to the cursor goes to the place the loadout's item
+// just left, which is free (another location, the mercenary, its stash or inventory space). So the loadout's own items
+// never need free space: rings and weapons change places, an item already in place is lifted and put back. Only what the
+// loadout does not want at all is stored, at the end of a pass (PLRARMORY_Store*Leftovers), and only that can fail for
+// lack of room. A move that cannot be completed is undone, so nothing is left on the cursor.
+
+enum D2ArmoryOriginType : uint8_t
+{
+    ARMORY_ORIGIN_NONE = 0,
+    ARMORY_ORIGIN_STORED,           // stash, cube or inventory of the player
+    ARMORY_ORIGIN_PLAYER_LOC,       // a body location of the player
+    ARMORY_ORIGIN_MERC_LOC,         // a body location of the mercenary
+};
+
+struct D2ArmoryOriginStrc
+{
+    D2ArmoryOriginType nType;
+    uint8_t nBodyLoc;
+};
+
+// Bring pItem, of pOwner (the player or the mercenary), to the player's cursor. Returns the item on the cursor (a copy when
+// it was the mercenary's), or nullptr when it could not be moved.
+static D2UnitStrc* PLRARMORY_TakeToCursor(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2UnitStrc* pItem, D2UnitStrc* pOwner, D2ArmoryOriginStrc* pOrigin)
+{
+    *pOrigin = {};
+    if (INVENTORY_GetCursorItem(pPlayer->pInventory))
+    {
+        return nullptr;
+    }
+
+    if (pOwner == pPlayer && pItem->dwAnimMode == IMODE_STORED)
+    {
+        if (!PLRARMORY_TakeStoredItemToCursor(pGame, pPlayer, pItem))
+        {
+            return nullptr;
+        }
+
+        pOrigin->nType = ARMORY_ORIGIN_STORED;
+        return INVENTORY_GetCursorItem(pPlayer->pInventory);
+    }
+
+    if (pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
+    {
+        const uint8_t nBodyLoc = ITEMS_GetBodyLocation(pItem);
+        int32_t nItemStatus = 0;
+        if (!ITEMMODE_UnequipBodyItem(pGame, pPlayer, nBodyLoc, 0, &nItemStatus))
+        {
+            return nullptr;
+        }
+
+        pOrigin->nType = ARMORY_ORIGIN_PLAYER_LOC;
+        pOrigin->nBodyLoc = nBodyLoc;
+        return INVENTORY_GetCursorItem(pPlayer->pInventory);
+    }
+
+    if (pMerc && pOwner == pMerc && pItem->dwAnimMode == IMODE_EQUIP)
+    {
+        const uint8_t nBodyLoc = ITEMS_GetBodyLocation(pItem);
+        D2UnitStrc* pCursorItem = PLRARMORY_TakeMercItemToCursor(pGame, pPlayer, pMerc, nBodyLoc);
+        if (!pCursorItem)
+        {
+            return nullptr;
+        }
+
+        pOrigin->nType = ARMORY_ORIGIN_MERC_LOC;
+        pOrigin->nBodyLoc = nBodyLoc;
+        return pCursorItem;
+    }
+
+    return nullptr;
+}
+
+// Put the item on the player's cursor where an item was taken from (PLRARMORY_TakeToCursor). That place is free since.
+// bForce skips the requirements: used to undo a move, the item goes back to where it was. True when the cursor is empty.
+static bool PLRARMORY_PutCursorItemAt(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmoryOriginStrc& tOrigin, int32_t bForce)
+{
+    D2UnitStrc* pCursorItem = INVENTORY_GetCursorItem(pPlayer->pInventory);
+    if (!pCursorItem)
+    {
+        return true;
+    }
+
+    switch (tOrigin.nType)
+    {
+    case ARMORY_ORIGIN_STORED:
+        return PLRARMORY_StoreCursorItem(pGame, pPlayer) != 0;
+
+    case ARMORY_ORIGIN_PLAYER_LOC:
+    {
+        int32_t nItemStatus = 0;
+        if (D2Common_10299(pPlayer, tOrigin.nBodyLoc, pCursorItem, bForce) != 1)
+        {
+            return false;
+        }
+
+        return ITEMMODE_EquipCursorItem(pGame, pPlayer, pCursorItem->dwUnitId, tOrigin.nBodyLoc, bForce, &nItemStatus) && !INVENTORY_GetCursorItem(pPlayer->pInventory);
+    }
+
+    case ARMORY_ORIGIN_MERC_LOC:
+        if (!pMerc || (!bForce && !PLRARMORY_CanMercEquip(pMerc, pCursorItem)))
+        {
+            return false;
+        }
+
+        // The location the item left is free: nothing comes back to the cursor.
+        D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, pCursorItem);
+        return !INVENTORY_GetCursorItem(pPlayer->pInventory);
+
+    default:
+        return false;
+    }
+}
+
+// Whatever is still on the cursor after a failed move goes to the stash or the inventory. Never expected: every move
+// is undone before it gets here. Without room it stays on the cursor, where the player can place it.
+static void PLRARMORY_ClearCursor(D2GameStrc* pGame, D2UnitStrc* pPlayer)
+{
+    PLRARMORY_StoreCursorItem(pGame, pPlayer);
+}
+
+// What comes back to the cursor from a swap goes where the loadout's item came from, else to the stash or inventory.
+// False when neither had room; the cursor still holds it then.
+static bool PLRARMORY_PlaceDisplacedItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmoryOriginStrc& tOrigin)
+{
+    return PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 0) || PLRARMORY_StoreCursorItem(pGame, pPlayer);
+}
+
+// Set the player's location nBodyLoc to the loadout's item. *pStatus says what went wrong; ARMORY_LOC_REQUIREMENTS is
+// tried again by the next pass (the item may need another one's bonuses, or a hand the leftovers still take).
+static void PLRARMORY_PlacePlayerItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmoryItemRefStrc& tTarget, uint8_t nBodyLoc, uint8_t* pStatus)
+{
+    if (!tTarget.nId || *pStatus != ARMORY_LOC_OK)
+    {
+        return;
+    }
+
+    int32_t nItemStatus = 0;
+    D2UnitStrc* pWorn = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
+    if (PLRARMORY_IsItem(pWorn, tTarget))
+    {
+        // In place. Lifted and put back, so what it does on equip starts afresh after the respec. Not a belt: taking it
+        // off moves the potions of its extra rows out.
+        if (nBodyLoc == BODYLOC_BELT)
+        {
+            return;
+        }
+
+        if (!ITEMMODE_UnequipBodyItem(pGame, pPlayer, nBodyLoc, 0, &nItemStatus))
+        {
+            return;
+        }
+
+        D2UnitStrc* pCursorItem = INVENTORY_GetCursorItem(pPlayer->pInventory);
+        if (!ITEMMODE_EquipCursorItem(pGame, pPlayer, pCursorItem->dwUnitId, nBodyLoc, 0, &nItemStatus))
+        {
+            // The character cannot use it now: worn all the same (as the game leaves an item whose requirements stop
+            // being met), and tried again.
+            ITEMMODE_EquipCursorItem(pGame, pPlayer, pCursorItem->dwUnitId, nBodyLoc, 1, &nItemStatus);
+            *pStatus = ARMORY_LOC_REQUIREMENTS;
+        }
+
+        PLRARMORY_ClearCursor(pGame, pPlayer);
+        return;
+    }
+
+    D2UnitStrc* pOwner = nullptr;
+    D2UnitStrc* pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
+    if (!pItem || (pOwner != pPlayer && pOwner != pMerc))
+    {
+        *pStatus = ARMORY_LOC_MISSING;
+        return;
+    }
+
+    D2ArmoryOriginStrc tOrigin = {};
+    D2UnitStrc* pCursorItem = PLRARMORY_TakeToCursor(pGame, pPlayer, pMerc, pItem, pOwner, &tOrigin);
+    if (!pCursorItem)
+    {
+        *pStatus = ARMORY_LOC_MISSING;
+        return;
+    }
+
+    // 1: the location is free; 5: what is worn there can be swapped with it. Anything else (a two-handed weapon and a
+    // shield in each other's way, requirements): back where it came from, for the next pass.
+    const int32_t nPlacement = D2Common_10299(pPlayer, nBodyLoc, pCursorItem, 0);
+    if (nPlacement == 1)
+    {
+        if (!ITEMMODE_EquipCursorItem(pGame, pPlayer, pCursorItem->dwUnitId, nBodyLoc, 0, &nItemStatus))
+        {
+            PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 1);
+            *pStatus = ARMORY_LOC_REQUIREMENTS;
+        }
+    }
+    else if (nPlacement == 5 && nBodyLoc < BODYLOC_SWRARM)
+    {
+        if (!ITEMMODE_SwapCursorAndBodyItem(pGame, pPlayer, pCursorItem->dwUnitId, nBodyLoc, 0, &nItemStatus)
+            || INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc) != pCursorItem)
+        {
+            PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 1);
+            *pStatus = ARMORY_LOC_REQUIREMENTS;
+        }
+        else if (!PLRARMORY_PlaceDisplacedItem(pGame, pPlayer, pMerc, tOrigin))
+        {
+            // Nowhere for what was worn: undo the swap, and the loadout's item goes back where it was.
+            D2UnitStrc* pDisplaced = INVENTORY_GetCursorItem(pPlayer->pInventory);
+            if (pDisplaced && ITEMMODE_SwapCursorAndBodyItem(pGame, pPlayer, pDisplaced->dwUnitId, nBodyLoc, 1, &nItemStatus))
+            {
+                PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 1);
+            }
+
+            *pStatus = ARMORY_LOC_NO_ROOM;
+        }
+    }
+    else
+    {
+        PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 1);
+        *pStatus = ARMORY_LOC_REQUIREMENTS;
+    }
+
+    PLRARMORY_ClearCursor(pGame, pPlayer);
+}
+
+static void PLRARMORY_PlacePlayerItems(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+{
+    for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
+    {
+        PLRARMORY_PlacePlayerItem(pGame, pPlayer, pMerc, pTargets[nBodyLoc - nFirst], nBodyLoc, &pStatus[nBodyLoc - nFirst]);
+    }
+}
+
+// What the player wears at nFirst..nLast that the loadout does not want there goes to the stash or the inventory: the
+// only moves that need room.
+static void PLRARMORY_StorePlayerLeftovers(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
 {
     for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
     {
         D2UnitStrc* pItem = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
-        if (!pItem)
+        if (!pItem || PLRARMORY_IsItem(pItem, pTargets[nBodyLoc - nFirst]))
         {
             continue;
         }
@@ -817,65 +1049,92 @@ static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPla
             continue;
         }
 
-        // The loadout's own item comes off too and is equipped again below, so everything it does on equip (auras,
-        // skills, sets) starts afresh after the respec. Without room for it, it simply stays where the loadout wants it.
-        const bool bWanted = PLRARMORY_IsItem(pItem, pTargets[nBodyLoc - nFirst]);
-        if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nBodyLoc) && !bWanted)
+        if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nBodyLoc) && pStatus[nBodyLoc - nFirst] == ARMORY_LOC_OK)
         {
             pStatus[nBodyLoc - nFirst] = ARMORY_LOC_NO_ROOM;
         }
     }
 }
 
-// Equip the loadout's items at locations nFirst..nLast that are still empty. The items are found wherever the player
-// keeps them; one the mercenary wears was moved to the player's stash by PLRARMORY_UnequipMerc first.
-static void PLRARMORY_EquipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+// Set the mercenary's location nIndex to the loadout's item, as PLRARMORY_PlacePlayerItem does for the player. The
+// mercenary's equip (packet 0x61's) swaps with the player's cursor already.
+static void PLRARMORY_PlaceMercItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmoryItemRefStrc& tTarget, int32_t nIndex, uint8_t* pStatus)
 {
-    for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
+    if (!tTarget.nId || tTarget.nId == ARMORY_MERC_NOT_SAVED || *pStatus != ARMORY_LOC_OK)
     {
-        const D2ArmoryItemRefStrc& tTarget = pTargets[nBodyLoc - nFirst];
-        if (!tTarget.nId || pStatus[nBodyLoc - nFirst] != ARMORY_LOC_OK)
+        return;
+    }
+
+    const uint8_t nBodyLoc = gnArmoryMercBodyLocs[nIndex];
+    D2UnitStrc* pWorn = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, nBodyLoc);
+    if (PLRARMORY_IsItem(pWorn, tTarget))
+    {
+        if (!PLRARMORY_CanMercEquip(pMerc, pWorn))
         {
-            continue;
+            *pStatus = ARMORY_LOC_REQUIREMENTS;
+            return;
         }
 
-        D2UnitStrc* pCurrent = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
-        if (PLRARMORY_IsItem(pCurrent, tTarget))
+        // Lifted and put back, as for the player.
+        if (PLRARMORY_TakeMercItemToCursor(pGame, pPlayer, pMerc, ITEMS_GetBodyLocation(pWorn)))
         {
-            continue;
+            D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, INVENTORY_GetCursorItem(pPlayer->pInventory));
         }
 
-        D2UnitStrc* pOwner = nullptr;
-        D2UnitStrc* pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
-        if (pItem && pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
-        {
-            // Worn at another location of the player (the other ring, the other weapon set): free it first.
-            const uint8_t nOtherBodyLoc = ITEMS_GetBodyLocation(pItem);
-            if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nOtherBodyLoc))
-            {
-                pStatus[nBodyLoc - nFirst] = ARMORY_LOC_NO_ROOM;
-                continue;
-            }
+        PLRARMORY_ClearCursor(pGame, pPlayer);
+        return;
+    }
 
-            pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
-        }
+    D2UnitStrc* pOwner = nullptr;
+    D2UnitStrc* pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
+    if (!pItem || (pOwner != pPlayer && pOwner != pMerc))
+    {
+        *pStatus = ARMORY_LOC_MISSING;
+        return;
+    }
 
-        if (!pItem || pOwner != pPlayer || pItem->dwAnimMode != IMODE_STORED)
-        {
-            pStatus[nBodyLoc - nFirst] = ARMORY_LOC_MISSING;
-            continue;
-        }
+    if (!PLRARMORY_CanMercEquip(pMerc, pItem))
+    {
+        *pStatus = ARMORY_LOC_REQUIREMENTS;
+        return;
+    }
 
-        // ITEMMODE_EquipStoredItem asserts and exits when the item cannot go there: check body location, hands and
-        // requirements first, as ITEMMODE_EquipCursorItem does.
-        if (D2Common_10299(pPlayer, nBodyLoc, pItem, 0) != 1 || !ITEMMODE_EquipStoredItem(pGame, pPlayer, pItem->dwUnitId, nBodyLoc))
-        {
-            pStatus[nBodyLoc - nFirst] = ARMORY_LOC_REQUIREMENTS;
-        }
+    D2ArmoryOriginStrc tOrigin = {};
+    D2UnitStrc* pCursorItem = PLRARMORY_TakeToCursor(pGame, pPlayer, pMerc, pItem, pOwner, &tOrigin);
+    if (!pCursorItem)
+    {
+        *pStatus = ARMORY_LOC_MISSING;
+        return;
+    }
+
+    // Copies the item onto the mercenary; what the mercenary wore there comes back to the cursor.
+    if (!D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, pCursorItem))
+    {
+        PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 1);
+        *pStatus = ARMORY_LOC_REQUIREMENTS;
+    }
+    else if (INVENTORY_GetCursorItem(pPlayer->pInventory) && !PLRARMORY_PlaceDisplacedItem(pGame, pPlayer, pMerc, tOrigin))
+    {
+        // Nowhere for what the mercenary wore: it goes back on, and the loadout's item back where it was.
+        D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, INVENTORY_GetCursorItem(pPlayer->pInventory));
+        PLRARMORY_PutCursorItemAt(pGame, pPlayer, pMerc, tOrigin, 1);
+        *pStatus = ARMORY_LOC_NO_ROOM;
+    }
+
+    PLRARMORY_ClearCursor(pGame, pPlayer);
+}
+
+static void PLRARMORY_PlaceMercItems(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pSlot, uint8_t* pStatus)
+{
+    for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
+    {
+        PLRARMORY_PlaceMercItem(pGame, pPlayer, pMerc, pSlot->tMercItems[i], i, &pStatus[i]);
     }
 }
 
-static void PLRARMORY_UnequipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pSlot, uint8_t* pStatus)
+// What the mercenary wears that the loadout does not want goes to the player's stash or inventory. Not when the loadout
+// was saved without a mercenary: its equipment is left alone then.
+static void PLRARMORY_StoreMercLeftovers(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pSlot, uint8_t* pStatus)
 {
     for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
     {
@@ -886,80 +1145,14 @@ static void PLRARMORY_UnequipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2Unit
         }
 
         D2UnitStrc* pItem = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, gnArmoryMercBodyLocs[i]);
-        if (!pItem || (gnArmoryMercBodyLocs[i] == BODYLOC_LARM && pItem == INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, BODYLOC_RARM)))
+        if (!pItem || PLRARMORY_IsItem(pItem, tTarget)
+            || (gnArmoryMercBodyLocs[i] == BODYLOC_LARM && pItem == INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, BODYLOC_RARM)))
         {
             continue;
         }
 
-        // As for the player: the loadout's own item comes off as well and is equipped again. Tested first: a failed
-        // unequip puts a copy back on the mercenary (D2GAME_MERCS_EquipItem_6FC88D10), and pItem is gone.
-        const bool bWanted = PLRARMORY_IsItem(pItem, tTarget);
-        if (!PLRARMORY_UnequipMercItem(pGame, pPlayer, pMerc, gnArmoryMercBodyLocs[i]) && !bWanted)
+        if (!PLRARMORY_UnequipMercItem(pGame, pPlayer, pMerc, gnArmoryMercBodyLocs[i]) && pStatus[i] == ARMORY_LOC_OK)
         {
-            pStatus[i] = ARMORY_LOC_NO_ROOM;
-        }
-    }
-}
-
-static void PLRARMORY_EquipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pSlot, uint8_t* pStatus)
-{
-    for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
-    {
-        const D2ArmoryItemRefStrc& tTarget = pSlot->tMercItems[i];
-        if (!tTarget.nId || tTarget.nId == ARMORY_MERC_NOT_SAVED || pStatus[i] != ARMORY_LOC_OK)
-        {
-            continue;
-        }
-
-        D2UnitStrc* pCurrent = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, gnArmoryMercBodyLocs[i]);
-        if (PLRARMORY_IsItem(pCurrent, tTarget))
-        {
-            continue;
-        }
-
-        D2UnitStrc* pOwner = nullptr;
-        D2UnitStrc* pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
-        if (pItem && pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
-        {
-            // The player wears it (the player's equipment was set first): the loadout gives it to the mercenary.
-            if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, ITEMS_GetBodyLocation(pItem)))
-            {
-                pStatus[i] = ARMORY_LOC_NO_ROOM;
-                continue;
-            }
-
-            pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
-        }
-
-        if (!pItem || pOwner != pPlayer || pItem->dwAnimMode != IMODE_STORED)
-        {
-            pStatus[i] = ARMORY_LOC_MISSING;
-            continue;
-        }
-
-        if (!PLRARMORY_CanMercEquip(pMerc, pItem))
-        {
-            pStatus[i] = ARMORY_LOC_REQUIREMENTS;
-            continue;
-        }
-
-        if (!PLRARMORY_TakeStoredItemToCursor(pGame, pPlayer, pItem))
-        {
-            pStatus[i] = ARMORY_LOC_MISSING;
-            continue;
-        }
-
-        // Copies the item onto the mercenary and takes it off the player's cursor; what the mercenary wore there
-        // comes back to the cursor.
-        if (!D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, pItem))
-        {
-            pStatus[i] = ARMORY_LOC_REQUIREMENTS;
-        }
-
-        if (!PLRARMORY_StoreCursorItem(pGame, pPlayer))
-        {
-            // Nowhere to put what came back: the mercenary keeps the loadout's item, the other one stays on the
-            // cursor, where the player can place it.
             pStatus[i] = ARMORY_LOC_NO_ROOM;
         }
     }
@@ -1232,47 +1425,44 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     // 0. End what the player's skills did before the respec (buffs and auras on everyone, summons below).
     PLRARMORY_RemoveSkillStates(pGame, pPlayer);
 
-    // 1. Take everything off, the loadout's own items included, so that all of them are equipped again after the respec:
-    //    the player's first set and other locations, the switch set (swapped into the hands, where its items take part
-    //    in nothing until swapped back), then the mercenary (unless the loadout was saved without one).
-    PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
-
-    int32_t nItemStatus = 0;
-    const int32_t bSwapped = ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
-    if (bSwapped)
-    {
-        PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
-        ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
-    }
-
-    if (pMerc && pMerc->pInventory)
-    {
-        PLRARMORY_UnequipMerc(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
-    }
-
-    // 2. Points, so the requirements of the items equipped next see the final attributes.
+    // 1. Points, so the requirements of the items equipped next see the final attributes. The items stay on meanwhile:
+    //    an item gives no points, and every item of the loadout is equipped again below.
     PLRARMORY_ResetStatPoints(pPlayer, pCharStatsTxtRecord);
     PLRARMORY_ResetSkillPoints(pPlayer, pClient);
     pReport->nUnspentStatPoints = (uint16_t)PLRARMORY_SpendStatPoints(pPlayer, &tSlot);
     pReport->nUnspentSkillPoints = (uint16_t)PLRARMORY_SpendSkillPoints(pPlayer, &tSlot);
     PLRARMORY_RemoveSummons(pGame, pPlayer);
 
-    // 3. Put on what the loadout wants: first set, switch set (swapped into the hands again), mercenary. An item can meet its
-    //    requirements only through another item of the loadout (+Strength on a ring for the armor): what failed on its
-    //    requirements is tried again while a pass puts anything on.
+    // 2. The items, location by location, through the cursor (see "Load: moving the items"): the first set and the other
+    //    locations, the switch set (swapped into the hands), the mercenary; then what the loadout does not want is stored.
+    //    An item can meet its requirements only through another item of the loadout (+Strength on a ring for the armor),
+    //    or need a hand that a leftover took until it was stored: what failed so is tried again while a pass helps.
+    int32_t nItemStatus = 0;
     int32_t nFailed = INT32_MAX;
     for (;;)
     {
-        PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
-        if (bSwapped && ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
+        PLRARMORY_PlacePlayerItems(pGame, pPlayer, pMerc, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+        if (ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
         {
-            PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+            PLRARMORY_PlacePlayerItems(pGame, pPlayer, pMerc, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
             ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
         }
 
         if (pMerc && pMerc->pInventory)
         {
-            PLRARMORY_EquipMerc(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
+            PLRARMORY_PlaceMercItems(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
+        }
+
+        PLRARMORY_StorePlayerLeftovers(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+        if (ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
+        {
+            PLRARMORY_StorePlayerLeftovers(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+            ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
+        }
+
+        if (pMerc && pMerc->pInventory)
+        {
+            PLRARMORY_StoreMercLeftovers(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
         }
 
         const int32_t nNowFailed = PLRARMORY_CountAndRetryRequirements(pReport, 0);
@@ -1296,7 +1486,7 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
         }
     }
 
-    // 4. Skills to select and hotkeys, now that the skills and the weapons are what the loadout says.
+    // 3. Skills to select and hotkeys, now that the skills and the weapons are what the loadout says.
     PLRARMORY_ApplyBindings(pGame, pPlayer, pClient, &tSlot);
 
     UNITS_RefreshInventory(pPlayer, 1);

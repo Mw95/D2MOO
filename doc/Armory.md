@@ -11,9 +11,12 @@ Five loadouts per character, in the spirit of Diablo III's armory. A loadout rem
 Loading a loadout (in town only) gives back every stat and skill point the character earned, quest rewards included,
 spends them again as the loadout says, moves the remembered items out of the stash, cube or inventory onto the
 character and the mercenary, and puts what they wore before into the stash (or the inventory when the stash is full).
-Every worn item comes off first, the loadout's own included, and the loadout's items are equipped again after the
-respec, so whatever they do on equip (auras, granted skills, set bonuses) starts afresh; an item of the loadout that
-finds no room in the stash or the inventory just stays on. Nothing is created or copied: a remembered item that is gone (sold, dropped, traded) is skipped and reported.
+The items move through the cursor only: each item of the loadout is swapped with what is worn at its location, and
+what comes off goes where the loadout's item came from (another location, the mercenary, or the stash or inventory space
+it just left). So the loadout's own items never need free room: rings and weapons change places, and an item already in
+place is lifted and put back, so what it does on equip (auras, granted skills, set bonuses) starts afresh after the
+respec (a belt stays, so its potions stay). Only what the loadout does not want at all needs room in the stash or the
+inventory; without it, it stays on and the location is reported. Nothing is created or copied: a remembered item that is gone (sold, dropped, traded) is skipped and reported.
 
 A load is a respec, so it also ends what the character's skills did before it: its buffs and auras (on itself, on other
 players and on their pets) and its summons, all but the mercenary and an Iron Golem whose skill the character keeps (the
