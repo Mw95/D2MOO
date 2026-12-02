@@ -165,6 +165,13 @@ int32_t __fastcall PLRSAVE2_WriteSaveHeader(D2GameStrc* pGame, D2UnitStrc* pPlay
 
     saveHeader.dwHeaderMagic = D2SMAGIC_HEADER;
     saveHeader.dwVersion = 96;
+#ifdef D2_ARMORY
+    // ARMORY: a character with an armory is saved as version 97, which servers without the armory refuse.
+    if (PLRARMORY_GetArmory(pClient, 0))
+    {
+        saveHeader.dwVersion = ARMORY_D2S_VERSION;
+    }
+#endif
     SStrCopy(saveHeader.szName, szName, INT_MAX);
     saveHeader.dwSaveFlags = CLIENTS_GetFlags(pClient);
     if (pGame->bExpansion)
@@ -772,7 +779,12 @@ int32_t __fastcall PLRSAVE2_ReadSaveHeader(D2GameStrc* pGame, D2ClientStrc* pCli
     }
 
     const uint32_t nVersion = pSaveHeader->dwVersion;
+#ifdef D2_ARMORY
+    // ARMORY: 97 is 96 with an armory section.
+    if (nVersion <= 91 || (nVersion > 96 && nVersion != ARMORY_D2S_VERSION))
+#else
     if (nVersion <= 91 || nVersion > 96)
+#endif
     {
         return PLRSAVE2ERROR_NOT_COMPATIBLE;
     }
@@ -1639,7 +1651,12 @@ int32_t __fastcall PLRSAVE2_ProcessSaveFile(D2GameStrc* pGame, D2ClientStrc* pCl
         D2PlayerDataStrc* pPlayerData = UNITS_GetPlayerData(pPlayer);
 
         uint8_t* pSectionEnd = pSection + 298;
+#ifdef D2_ARMORY
+        // ARMORY: the original format of a version-97 save is version 96's.
+        const uint32_t nVersion = PLRARMORY_GetBaseSaveVersion(pSaveHeader->dwVersion);
+#else
         const uint32_t nVersion = pSaveHeader->dwVersion;
+#endif
         const D2SaveHeaderStrc* pQuestHeader = (const D2SaveHeaderStrc*)pSection;
         if (pSectionEnd > pSaveFileEnd || pQuestHeader->dwHeaderMagic != '!ooW' || pQuestHeader->dwVersion != 6)
         {

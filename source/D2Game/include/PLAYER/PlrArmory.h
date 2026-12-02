@@ -1,11 +1,13 @@
 #pragma once
 
 // The armory: five loadouts per character (equipment of the player and the mercenary, stat and skill allocation, skill
-// bindings). Not part of the original game; compiled only with D2_ARMORY. See doc/Armory.md.
+// bindings), each with its own paper-doll storage for its items. Not part of the original game; compiled only with
+// D2_ARMORY. See doc/Armory.md and doc/ArmoryStorage.md.
 
 #ifdef D2_ARMORY
 
 #include <cstdint>
+#include <vector>
 
 struct D2ClientStrc;
 struct D2GameStrc;
@@ -15,12 +17,25 @@ struct D2UnitStrc;
 constexpr int32_t ARMORY_SLOT_COUNT = 5;
 constexpr int32_t ARMORY_PLAYER_LOCS = 12;      // BODYLOC_HEAD .. BODYLOC_SWLARM, index = body location - 1
 constexpr int32_t ARMORY_MERC_LOCS = 4;         // BODYLOC_HEAD, BODYLOC_TORSO, BODYLOC_RARM, BODYLOC_LARM
+constexpr int32_t ARMORY_LOC_COUNT = ARMORY_PLAYER_LOCS + ARMORY_MERC_LOCS;    // a doll: the player's, then the mercenary's
 constexpr int32_t ARMORY_STAT_COUNT = 4;        // Strength, Dexterity, Vitality, Energy
 constexpr int32_t ARMORY_SKILL_COUNT = 30;      // class skills, in the order SKILLS_GetClassSkillId gives them
 constexpr int32_t ARMORY_HOTKEY_COUNT = 16;
 constexpr int32_t ARMORY_NAME_LENGTH = 14;      // terminator included; what fits in client packet 0x65
 
-constexpr uint8_t ARMORY_SAVE_VERSION = 1;
+constexpr uint8_t ARMORY_SAVE_VERSION = 2;
+constexpr uint8_t ARMORY_NO_ACTIVE_SLOT = 0xFF;
+
+// The .d2s header version of a character with an armory section. Servers without the armory (and the original game) refuse
+// it instead of loading the character and losing the items its loadouts hold on the next save. D2MOO reads it as
+// ARMORY_D2S_BASE_VERSION for everything of the original format.
+constexpr uint32_t ARMORY_D2S_VERSION = 97;
+constexpr uint32_t ARMORY_D2S_BASE_VERSION = 96;
+// The version the readers of the original format are given for a save of version nVersion.
+inline uint32_t PLRARMORY_GetBaseSaveVersion(uint32_t nVersion)
+{
+	return nVersion == ARMORY_D2S_VERSION ? ARMORY_D2S_BASE_VERSION : nVersion;
+}
 
 #pragma pack(push, 1)
 
@@ -60,11 +75,24 @@ struct D2ArmorySlotStrc
 
 static_assert(sizeof(D2ArmoryItemRefStrc) == 10 && sizeof(D2ArmorySlotStrc) == 269, "The .d2s section depends on this layout");
 
+// An item a loadout's doll holds: the item as the .d2s keeps it, socketed items included (ITEMS_SerializeItemToBitstream
+// with bServer and bSaveItemInv). Empty: the doll holds nothing there. Held at the location whose reference is the item.
+using D2ArmoryHeldItem = std::vector<uint8_t>;
+
 struct D2ArmoryStrc
 {
 	uint32_t dwNextItemId;						// next STAT_ARMORY_ITEMID to hand out, 0: not seeded yet
 	uint32_t dwLastLoadTick;
+	uint8_t nActiveSlot;						// the loadout that follows what is worn, ARMORY_NO_ACTIVE_SLOT: none
 	D2ArmorySlotStrc tSlots[ARMORY_SLOT_COUNT];
+	D2ArmoryHeldItem tHeld[ARMORY_SLOT_COUNT][ARMORY_LOC_COUNT];
+	// The armory object that opened the panel (doll editing is allowed near it), -1: none.
+	int32_t nObjectGUID;
+	// A hash of the item bitstream last sent for every location (packet ITEM_DATA), 0: none. Sent again only when it changes.
+	uint32_t dwSentItemHash[ARMORY_SLOT_COUNT][ARMORY_LOC_COUNT];
+	// A section of the save that could not be read, written back as it was so its items are not lost. The armory is
+	// unavailable meanwhile.
+	std::vector<uint8_t> tUnreadableSection;
 };
 
 // A merc item reference whose nId means "the mercenary was not there when the loadout was saved: leave its equipment alone".
@@ -80,6 +108,13 @@ enum D2ArmoryResult : uint8_t
 	ARMORY_RESULT_BUSY,				// dead, casting, trading, or holding an item on the cursor
 	ARMORY_RESULT_COOLDOWN,
 	ARMORY_RESULT_NO_EXPANSION,
+	ARMORY_RESULT_NO_ROOM,				// clear, or the active loadout giving back an item: the stash and inventory are full
+	ARMORY_RESULT_SLOT_IN_USE,			// save: only into an empty slot or the active one
+	ARMORY_RESULT_NOT_AT_OBJECT,			// doll editing: only near the armory object that opened the panel
+	ARMORY_RESULT_ACTIVE_SLOT,			// doll editing: the active loadout follows what is worn
+	ARMORY_RESULT_WRONG_LOCATION,			// doll editing: the item does not go there
+	ARMORY_RESULT_NO_ACTIVE_SLOT,			// load: something worn has no doll to go to; save it into a loadout first
+	ARMORY_RESULT_UNAVAILABLE,			// the armory section of the save could not be read, or ItemStatCost.txt lacks the id row
 };
 
 // Why a body location was not set as the loadout says. One byte per location in the load report.
@@ -90,6 +125,21 @@ enum D2ArmoryLocationStatus : uint8_t
 	ARMORY_LOC_REQUIREMENTS,				// the character (or mercenary) cannot use it
 	ARMORY_LOC_NO_ROOM,					// what was worn there could not be put in the stash or the inventory
 	ARMORY_LOC_NO_MERC,					// the loadout has mercenary items but there is no living mercenary
+	ARMORY_LOC_KEPT,					// it cannot be worn there (hands in each other's way): the loadout's doll keeps it
+};
+
+// Where the item of a doll location is, for the panel (packet SLOT_LOCS): the low nibble; the high nibble is the loadout
+// for ARMORY_PLACE_OTHER_DOLL.
+enum D2ArmoryPlace : uint8_t
+{
+	ARMORY_PLACE_EMPTY = 0,
+	ARMORY_PLACE_HELD,					// in this loadout's doll
+	ARMORY_PLACE_WORN,					// worn by the player
+	ARMORY_PLACE_MERC_WORN,				// worn by the mercenary
+	ARMORY_PLACE_OTHER_DOLL,				// in the doll of loadout (high nibble)
+	ARMORY_PLACE_STORED,					// in the player's stash, cube or inventory
+	ARMORY_PLACE_MISSING,					// no longer the character's
+	ARMORY_PLACE_MERC_NOT_SAVED,			// saved without a mercenary: its equipment is left alone
 };
 
 // What a load did, sent back to the client.
@@ -119,21 +169,27 @@ enum D2ArmoryCommand : uint8_t
 	ARMORY_CMD_LOAD,
 	ARMORY_CMD_RENAME,
 	ARMORY_CMD_CLEAR,
+	ARMORY_CMD_DOLL_PUT,				// the cursor's item into doll location szName[0] (swapped with what the doll holds there)
+	ARMORY_CMD_DOLL_TAKE,				// what the doll holds at location szName[0] to the cursor
 };
 
 enum D2ArmoryServerPacketType : uint8_t
 {
 	ARMORY_SRV_SLOT_HEADER = 0,		// used, name, stat points
-	ARMORY_SRV_SLOT_ITEMS,			// item class ids, ARMORY_ITEMS_PER_PACKET a part
+	ARMORY_SRV_SLOT_LOCS,				// where each location's item is (D2ArmoryPlace)
 	ARMORY_SRV_SLOT_SKILLS,			// hard skill levels, ARMORY_SKILLS_PER_PACKET a part
 	ARMORY_SRV_RESULT,				// the result of a command
 	ARMORY_SRV_OPEN_PANEL,			// the player operated an armory object: open the panel (it asks for the slots itself)
+	ARMORY_SRV_ITEM_DATA,				// a part of the bitstream of a location's item
 };
 
-constexpr int32_t ARMORY_ITEMS_PER_PACKET = 11;
+// SLOT_HEADER's bUsed
+constexpr uint8_t ARMORY_SLOT_USED = 1;
+constexpr uint8_t ARMORY_SLOT_ACTIVE = 2;
+
 constexpr int32_t ARMORY_SKILLS_PER_PACKET = 15;
-constexpr uint16_t ARMORY_NO_ITEM = 0xFFFF;		// location empty, or the item is no longer the character's
-constexpr uint16_t ARMORY_MERC_ITEM_NOT_SAVED = 0xFFFE;
+constexpr int32_t ARMORY_ITEM_BYTES_PER_PACKET = 18;
+constexpr int32_t ARMORY_ITEM_MAX_BYTES = 1024;	// as ITEMS_Duplicate's buffer
 
 #pragma pack(push, 1)
 
@@ -161,9 +217,16 @@ struct D2ArmoryPacketSrv12
 
 		struct
 		{
-			uint8_t nPart;					// items nPart * ARMORY_ITEMS_PER_PACKET ..: the player's 12 locations, then the mercenary's 4
-			uint16_t nItemClassIds[ARMORY_ITEMS_PER_PACKET];
-		} tItems;
+			uint8_t nPlaces[ARMORY_LOC_COUNT];	// D2ArmoryPlace, loadout in the high nibble
+		} tLocs;
+
+		struct
+		{
+			uint8_t nLoc;
+			uint16_t nOffset;
+			uint16_t nTotal;				// 0: the location shows no item
+			uint8_t nBytes[ARMORY_ITEM_BYTES_PER_PACKET];
+		} tItemData;
 
 		struct
 		{
@@ -190,6 +253,8 @@ struct D2ArmoryPacketSrv12
 static_assert(sizeof(D2ArmoryPacketClt65) == 17, "D2Net's size for client packet 0x65");
 static_assert(sizeof(D2ArmoryPacketSrv12) == 26, "D2Net's size for server packet 0x12");
 
+static_assert(sizeof(((D2ArmoryPacketSrv12*)nullptr)->tItemData) == 23, "ITEM_DATA fills the packet");
+
 // The armory of a client, nullptr when it has none and bCreate is false.
 D2ArmoryStrc* __fastcall PLRARMORY_GetArmory(D2ClientStrc* pClient, int32_t bCreate);
 // Forget the client's armory. Called when the client leaves its game.
@@ -204,11 +269,18 @@ void __fastcall PLRARMORY_ReadSaveSection(D2ClientStrc* pClient, uint8_t** ppSec
 // Remember what pPlayer wears, its stat and skill allocation and its skill bindings in slot nSlot, under szName.
 D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, const char* szName);
 D2ArmoryResult __fastcall PLRARMORY_RenameSlot(D2UnitStrc* pPlayer, int32_t nSlot, const char* szName);
-D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2UnitStrc* pPlayer, int32_t nSlot);
+// Empty slot nSlot. The items its doll holds go to the stash, else the inventory; when they do not all fit, nothing changes.
+D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot);
+
+// Doll editing, at the armory object only. Put: the cursor's item into slot nSlot's location nLoc (an index of the doll);
+// what the doll held there comes to the cursor. Take: what the doll holds at nLoc comes to the cursor.
+D2ArmoryResult __fastcall PLRARMORY_DollPut(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, int32_t nLoc);
+D2ArmoryResult __fastcall PLRARMORY_DollTake(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, int32_t nLoc);
 
 // Check that pPlayer may load a loadout now (town, alive, idle, cooldown).
 D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlayer);
 // Load slot nSlot: equipment, stat and skill allocation, bindings. Best effort: pReport says what could not be done.
+// The worn items not in the slot go into the active loadout's doll; the slot's items come from the dolls or the player.
 D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport);
 
 // Packet 0x65's handler, in the table of D2GAME_PACKET_Handler_6FC89320. Returns 3 for a malformed packet, as the others.

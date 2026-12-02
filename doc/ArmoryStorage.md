@@ -53,8 +53,9 @@ the load or save is refused and nothing else changes.
 
    The item is equipped with its requirements checked, in passes while a pass helps (one item's bonus can meet another
    item's requirements). What still fails its requirements is equipped anyway, forced, so it is worn but inactive and
-   red, as the game shows an item whose requirements stop being met. The report lists it. Anything that still cannot
-   be worn (no living mercenary, hands in each other's way) goes into B's doll at its own location.
+   red, as the game shows an item whose requirements stop being met. The report lists it. The mercenary's equip checks
+   requirements itself and cannot be forced. Anything that still cannot be worn (the mercenary's requirements, no
+   living mercenary, hands in each other's way) goes into B's doll at its own location.
 
    Items B wants at the same location stay worn, but they are lifted and put back, so their equip effects start afresh
    after the respec. The belt is the exception, so its potions stay in place.
