@@ -59,6 +59,10 @@ if(D2MOO_ORDINALS_VERSION)
       # On the interface every target links, so all translation units agree on the uber ids.
       target_compile_definitions(D2CommonDefinitions INTERFACE D2_VERSION_HAS_UBERS)
     endif()
+    if(D2MOO_WITH_ARMORY)
+      # On the interface every target links, so D2Common, D2Game and the patch files agree on the armory's stat and packets.
+      target_compile_definitions(D2CommonDefinitions INTERFACE D2_ARMORY)
+    endif()
   else()
     message(FATAL_ERROR "Ordinal version format is incorrect. Needs to match '${D2_VERSION_REGEX}'")
   endif()

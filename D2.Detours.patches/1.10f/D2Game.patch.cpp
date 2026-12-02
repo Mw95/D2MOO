@@ -97,6 +97,14 @@ PatchAction __cdecl GetPatchAction(int ordinal)
         return PatchAction::FunctionReplacePatchByOriginal;
     
     static_assert(GetOrdinalCount() == (sizeof(patchActions) / sizeof(*patchActions)), "Make sure we have the right number of ordinal patch entries");
+#ifdef D2_ARMORY
+    // The armory lives in D2MOO's D2Game (its packets, its save section, its item moves): run every export from D2MOO,
+    // except the ones the table marks Ignore (not exported).
+    if (::patchActions[ordinal - GetBaseOrdinal()] == PatchAction::FunctionReplacePatchByOriginal)
+    {
+        return PatchAction::FunctionReplaceOriginalByPatch;
+    }
+#endif
     return ::patchActions[ordinal - GetBaseOrdinal()];
 #endif
 }

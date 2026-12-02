@@ -1,0 +1,72 @@
+# Armory
+
+Five loadouts per character, in the spirit of Diablo III's armory. A loadout remembers:
+
+* the equipped items, weapon-switch set included,
+* the mercenary's equipped items,
+* the points spent in Strength, Dexterity, Vitality and Energy,
+* the hard points spent in every class skill,
+* the left and right skill, and the sixteen skill hotkeys.
+
+Loading a loadout (in town only) gives back every stat and skill point the character earned, quest rewards included,
+spends them again as the loadout says, moves the remembered items out of the stash, cube or inventory onto the
+character and the mercenary, and puts what they wore before into the stash (or the inventory when the stash is full).
+Nothing is created or copied: a remembered item that is gone (sold, dropped, traded) is skipped and reported.
+
+Build with `-DD2MOO_WITH_ARMORY=ON` (the default on this branch). The option defines `D2_ARMORY` for every target.
+
+## What it needs at run time
+
+### D2MOO's D2Game
+
+The armory is server code. With `D2_ARMORY`, `D2Game.patch.cpp` runs every export of D2Game from D2MOO instead of the
+original DLL.
+
+### The rewritten D2Client
+
+The armory panel and the client half of its packets are in the D2Client rewrite (branch of the same name). Without it
+the server half still works but nothing asks for it.
+
+### One new row in ItemStatCost.txt
+
+Every item remembered by a loadout carries a persistent id in a stat, `armoryitemid`, ID **359** (one past
+`passive_mag_pierce`, the last 1.10 stat). Add this row at the end of `data/global/excel/ItemStatCost.txt` and rebuild
+the `.bin` files (or let the game read the `.txt`). Every machine in a TCP/IP game needs the same file.
+
+| column | value | why |
+|---|---|---|
+| Stat | `armoryitemid` | |
+| ID | `359` | `STAT_ARMORY_ITEMID` |
+| Send Other, Signed, Send Bits, Send Param Bits, UpdateAnimRate | empty / 0 | never sent as a unit stat |
+| Saved, CSvSigned, CSvBits, CSvParam | empty / 0 | not a character stat |
+| fCallback, fMin, MinAccr, Encode, Add, Multiply, Divide, ValShift | empty / 0 | stored as is |
+| 1.09-Save Bits | `31` | |
+| 1.09-Save Add | `0` | |
+| Save Bits | `31` | the id is a positive 31-bit number |
+| Save Add, Save Param Bits | `0` | |
+| keepzero, op, op param, op base, op stat1..3, direct, maxstat, itemspecific, damagerelated, itemevent*, itemeventfunc* | empty / 0 | no effect on any computation |
+| descpriority, descfunc, descval, descstrpos, descstrneg, descstr2, dgrp* | empty | never shown in a tooltip |
+
+The stat lives in the item's property list (state 0, flag 0x40). `ITEMS_SerializeItemComplete` writes that list for
+every non-compact item with `Save Bits` set and a non-zero value, and `ITEMS_DecodeItemBitstreamComplete` reads it
+back, so the id survives save and load, the cube, the stash, the ground and the mercenary (`ITEMS_Duplicate` copies
+the list). Compact items (gems, runes, potions) carry no stats, but they never go in a body location.
+
+## Save file
+
+The armory is a section appended after the iron golem section:
+
+    'A' 'R'  version (1 byte)  slot count (1 byte)  next item id (4 bytes)  slot count x slot
+
+A save without the section loads with an empty armory. The original game ignores the trailing bytes.
+
+## Packets
+
+The original `D2Net.dll` checks every packet's size, so the armory uses ids it already accepts and nothing else sends:
+
+* client to server: **0x65**, 17 bytes (`D2GSPacketClt65`, handled by a no-op in 1.10): `{ 0x65, nCommand, nSlot, szName[14] }`.
+* server to client: **0x12**, 26 bytes (declared but never sent in 1.10): `{ 0x12, nType, nSlot, ... }` chunks that
+  describe a slot and the result of a load. Hotkeys and the selected skills travel in the packets the game already
+  has (0x7B and 0x23).
+
+See `D2Game/include/PLAYER/PlrArmory.h` for the layouts.

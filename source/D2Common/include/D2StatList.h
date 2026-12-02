@@ -370,6 +370,11 @@ enum D2C_ItemStats
 	STAT_QUESTITEMDIFFICULTY,
 	STAT_PASSIVE_MAG_MASTERY,
 	STAT_PASSIVE_MAG_PIERCE,
+#ifdef D2_ARMORY
+	// The armory's persistent item id (row "armoryitemid" of ItemStatCost.txt, see doc/Armory.md). Kept in the item's
+	// property list (state 0, flag 0x40), which the item serializer saves for every non-compact item.
+	STAT_ARMORY_ITEMID,
+#endif
 };
 
 enum D2C_PropertyModes
