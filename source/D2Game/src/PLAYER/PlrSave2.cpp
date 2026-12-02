@@ -28,6 +28,7 @@
 #include "PLAYER/Player.h"
 #include "PLAYER/PlayerPets.h"
 #include "PLAYER/PlayerStats.h"
+#include "PLAYER/PlrArmory.h"
 #include "PLAYER/PlrIntro.h"
 #include "PLAYER/PlrSave.h"
 #include "QUESTS/Quests.h"
@@ -626,6 +627,15 @@ int32_t __fastcall PLRSAVE2_CreateSaveFile(D2GameStrc* pGame, D2UnitStrc* pPlaye
             return nResult;
         }
     }
+
+#ifdef D2_ARMORY
+    // ARMORY: the armory section follows the last section of the original format.
+    nResult = PLRARMORY_WriteSaveSection(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), &ppSection, pEnd);
+    if (nResult)
+    {
+        return nResult;
+    }
+#endif
 
     *pSize = ppSection - pData;
 
@@ -1696,6 +1706,10 @@ int32_t __fastcall PLRSAVE2_ProcessSaveFile(D2GameStrc* pGame, D2ClientStrc* pCl
                                         nErrorCode = PLRSAVE2_ReadIronGolemSection(pGame, pPlayer, &pSection, pSaveFileEnd, nVersion);
                                         if (!nErrorCode)
                                         {
+#ifdef D2_ARMORY
+                                            // ARMORY: read the armory section, if the save has one.
+                                            PLRARMORY_ReadSaveSection(pClient, &pSection, pSaveFileEnd);
+#endif
                                             PLRSAVE2_InitializeStats(pGame, pPlayer, nHitpoints, nMana);
                                             return 0;
                                         }

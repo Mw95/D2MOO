@@ -19,6 +19,7 @@
 #include "ITEMS/ItemMode.h"
 #include "PLAYER/Player.h"
 #include "PLAYER/PlayerPets.h"
+#include "PLAYER/PlrArmory.h"
 #include "PLAYER/PlrModes.h"
 #include "PLAYER/PlrMsg.h"
 #include "PLAYER/PlrSave.h"
@@ -766,6 +767,9 @@ void __fastcall CLIENTS_RemoveClientFromGame(D2GameStrc* pGame, int32_t nClientI
         D2_FREE_POOL(nullptr, pPacketData);
     }
 
+#ifdef D2_ARMORY
+    PLRARMORY_FreeArmory(pClientToRemove); // ARMORY
+#endif
     D2_FREE_POOL(pClientToRemove->pGame->pMemoryPool, pClientToRemove);
 
     --pGame->nClients;
@@ -779,6 +783,9 @@ void __fastcall CLIENTS_FreeClientsFromGame(D2GameStrc* pGame)
     while (pClient)
     {
         D2ClientStrc* pNext = pClient->pNext;
+#ifdef D2_ARMORY
+        PLRARMORY_FreeArmory(pClient); // ARMORY
+#endif
         D2_FREE_POOL(pGame->pMemoryPool, pClient);
         pClient = pNext;
     }

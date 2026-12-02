@@ -135,6 +135,7 @@ target_sources(${D2GameImplName}
     src/PLAYER/PlayerList.cpp
     src/PLAYER/PlayerPets.cpp
     src/PLAYER/PlayerStats.cpp
+    src/PLAYER/PlrArmory.cpp
     src/PLAYER/PlrIntro.cpp
     src/PLAYER/PlrModes.cpp
     src/PLAYER/PlrMsg.cpp
@@ -147,6 +148,7 @@ target_sources(${D2GameImplName}
     include/PLAYER/PlayerList.h
     include/PLAYER/PlayerPets.h
     include/PLAYER/PlayerStats.h
+    include/PLAYER/PlrArmory.h
     include/PLAYER/PlrIntro.h
     include/PLAYER/PlrModes.h
     include/PLAYER/PlrMsg.h
