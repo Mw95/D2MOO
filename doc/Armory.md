@@ -52,6 +52,17 @@ every non-compact item with `Save Bits` set and a non-zero value, and `ITEMS_Dec
 back, so the id survives save and load, the cube, the stash, the ground and the mercenary (`ITEMS_Duplicate` copies
 the list). Compact items (gems, runes, potions) carry no stats, but they never go in a body location.
 
+### Telling items apart
+
+Ids are handed out per character and are not unique across characters: a trade, a drop or a mule can bring a
+character an item whose id one of its own items already has. So a loadout remembers three things per location, the
+id, the item's start seed (the 32-bit fingerprint saved with every non-compact item, `ITEMS_GetItemStartSeed`) and its
+class, and takes an item only when all three match. Two items that match all three are copies of one item, and either
+will do. An id, once given, is never changed. This needs no coordination between game servers, so it holds on a realm
+as in single player.
+
+An item that a cube recipe turns into a new item is a different item to the armory: the loadout reports it as gone.
+
 ### An armory object (optional)
 
 Operate function **74** (`OBJECTS_OperateFunction74_Armory`, the first free entry of the operate table) opens the armory

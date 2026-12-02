@@ -188,45 +188,18 @@ uint32_t __fastcall PLRARMORY_GetItemId(D2UnitStrc* pItem)
     return pStatList ? (uint32_t)STATLIST_GetStatValue(pStatList, STAT_ARMORY_ITEMID, 0) : 0;
 }
 
-// Calls pfCallback on every item of the player and of its mercenary, until it returns true; returns that item.
-template<typename Callback>
-static D2UnitStrc* PLRARMORY_FindOwnedItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, Callback&& pfCallback)
+// The loadout's reference to an item: its armory id (given one if it has none), its start seed and its class.
+// An id is never changed once given, even when another item of the character has the same one (a trade can bring it):
+// other loadouts may refer to either item, and the seed and the class tell them apart (D2ArmoryItemRefStrc).
+static D2ArmoryItemRefStrc PLRARMORY_RememberItem(D2ArmoryStrc* pArmory, D2UnitStrc* pPlayer, D2UnitStrc* pItem)
 {
-    D2UnitStrc* aOwners[2] = { pPlayer, PLAYERPETS_GetFirstPetByType(pGame, pPlayer, 7, 1) };
-    for (D2UnitStrc* pOwner : aOwners)
+    D2ArmoryItemRefStrc tRef = {};
+    tRef.nId = PLRARMORY_GetItemId(pItem);
+    tRef.nSeed = (uint32_t)ITEMS_GetItemStartSeed(pItem);
+    tRef.nClassId = (uint16_t)pItem->dwClassId;
+    if (tRef.nId)
     {
-        if (!pOwner || !pOwner->pInventory)
-        {
-            continue;
-        }
-
-        for (D2UnitStrc* pEntry = INVENTORY_GetFirstItem(pOwner->pInventory); pEntry; pEntry = INVENTORY_GetNextItem(pEntry))
-        {
-            D2UnitStrc* pItem = INVENTORY_UnitIsItem(pEntry);
-            if (pItem && pfCallback(pItem))
-            {
-                return pItem;
-            }
-        }
-    }
-
-    return nullptr;
-}
-
-// The id of the item, given one if it has none, or a new one if another item of the character has the same.
-static uint32_t PLRARMORY_AssignItemId(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2ArmoryStrc* pArmory, D2UnitStrc* pItem)
-{
-    uint32_t nId = PLRARMORY_GetItemId(pItem);
-    if (nId)
-    {
-        D2UnitStrc* pTwin = PLRARMORY_FindOwnedItem(pGame, pPlayer, [&](D2UnitStrc* pOther) {
-            return pOther != pItem && PLRARMORY_GetItemId(pOther) == nId;
-        });
-
-        if (!pTwin)
-        {
-            return nId;
-        }
+        return tRef;
     }
 
     if (!pArmory->dwNextItemId)
@@ -236,7 +209,7 @@ static uint32_t PLRARMORY_AssignItemId(D2GameStrc* pGame, D2UnitStrc* pPlayer, D
         pArmory->dwNextItemId = (nSeed & 0x7FFF0000u) | 1u;
     }
 
-    nId = pArmory->dwNextItemId;
+    const uint32_t nId = pArmory->dwNextItemId;
     pArmory->dwNextItemId = (pArmory->dwNextItemId + 1) & 0x7FFFFFFFu;
     if (!pArmory->dwNextItemId)
     {
@@ -246,11 +219,22 @@ static uint32_t PLRARMORY_AssignItemId(D2GameStrc* pGame, D2UnitStrc* pPlayer, D
     D2StatListStrc* pStatList = PLRARMORY_GetItemPropertyList(pItem, 1);
     if (!pStatList)
     {
-        return 0;
+        // No id: the location is remembered as empty.
+        return D2ArmoryItemRefStrc{};
     }
 
     STATLIST_SetStat(pStatList, STAT_ARMORY_ITEMID, (int32_t)nId, 0);
-    return nId;
+    tRef.nId = nId;
+    return tRef;
+}
+
+// Whether pItem is the item the reference remembers.
+static bool PLRARMORY_IsItem(D2UnitStrc* pItem, const D2ArmoryItemRefStrc& tRef)
+{
+    return pItem && tRef.nId && tRef.nId != ARMORY_MERC_NOT_SAVED
+        && PLRARMORY_GetItemId(pItem) == tRef.nId
+        && pItem->dwClassId == tRef.nClassId
+        && (uint32_t)ITEMS_GetItemStartSeed(pItem) == tRef.nSeed;
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -318,7 +302,7 @@ D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPla
             pItem = nullptr;
         }
 
-        tSlot.nPlayerItemIds[i] = pItem ? PLRARMORY_AssignItemId(pGame, pPlayer, pArmory, pItem) : 0;
+        tSlot.tPlayerItems[i] = pItem ? PLRARMORY_RememberItem(pArmory, pPlayer, pItem) : D2ArmoryItemRefStrc{};
     }
 
     constexpr int32_t nMercBodyLocs[ARMORY_MERC_LOCS] = { BODYLOC_HEAD, BODYLOC_TORSO, BODYLOC_RARM, BODYLOC_LARM };
@@ -327,7 +311,7 @@ D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     {
         if (!pMerc || !pMerc->pInventory)
         {
-            tSlot.nMercItemIds[i] = ARMORY_MERC_NOT_SAVED;
+            tSlot.tMercItems[i].nId = ARMORY_MERC_NOT_SAVED;
             continue;
         }
 
@@ -337,7 +321,7 @@ D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPla
             pItem = nullptr;
         }
 
-        tSlot.nMercItemIds[i] = pItem ? PLRARMORY_AssignItemId(pGame, pPlayer, pArmory, pItem) : 0;
+        tSlot.tMercItems[i] = pItem ? PLRARMORY_RememberItem(pArmory, pPlayer, pItem) : D2ArmoryItemRefStrc{};
     }
 
     // Stat points: what the base value holds above the class's starting value.
@@ -619,11 +603,11 @@ static void PLRARMORY_ClampVitals(D2UnitStrc* pPlayer)
 
 constexpr uint8_t gnArmoryMercBodyLocs[ARMORY_MERC_LOCS] = { BODYLOC_HEAD, BODYLOC_TORSO, BODYLOC_RARM, BODYLOC_LARM };
 
-// The item with the id among the player's items (body, inventory, cube, stash) or the mercenary's, and its owner.
-static D2UnitStrc* PLRARMORY_FindItemById(D2GameStrc* pGame, D2UnitStrc* pPlayer, uint32_t nId, D2UnitStrc** ppOwner)
+// The remembered item among the player's items (body, inventory, cube, stash) or the mercenary's, and its owner.
+static D2UnitStrc* PLRARMORY_FindItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc& tRef, D2UnitStrc** ppOwner)
 {
     *ppOwner = nullptr;
-    if (!nId || nId == ARMORY_MERC_NOT_SAVED)
+    if (!tRef.nId || tRef.nId == ARMORY_MERC_NOT_SAVED)
     {
         return nullptr;
     }
@@ -639,7 +623,7 @@ static D2UnitStrc* PLRARMORY_FindItemById(D2GameStrc* pGame, D2UnitStrc* pPlayer
         for (D2UnitStrc* pEntry = INVENTORY_GetFirstItem(pOwner->pInventory); pEntry; pEntry = INVENTORY_GetNextItem(pEntry))
         {
             D2UnitStrc* pItem = INVENTORY_UnitIsItem(pEntry);
-            if (pItem && (pItem->dwAnimMode == IMODE_STORED || pItem->dwAnimMode == IMODE_EQUIP) && PLRARMORY_GetItemId(pItem) == nId)
+            if (pItem && (pItem->dwAnimMode == IMODE_STORED || pItem->dwAnimMode == IMODE_EQUIP) && PLRARMORY_IsItem(pItem, tRef))
             {
                 *ppOwner = pOwner;
                 return pItem;
@@ -814,7 +798,7 @@ static int32_t PLRARMORY_UnequipMercItem(D2GameStrc* pGame, D2UnitStrc* pPlayer,
 // Items worn at locations where the loadout wants something else (or nothing) go to the stash or the inventory.
 // Locations nFirst..nLast of the player, against the loadout's ids for nFirstTarget.. (the switch set is handled
 // swapped into the hands).
-static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const uint32_t* pTargetIds, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
 {
     for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
     {
@@ -830,8 +814,7 @@ static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPla
             continue;
         }
 
-        const uint32_t nTargetId = pTargetIds[nBodyLoc - nFirst];
-        if (nTargetId && PLRARMORY_GetItemId(pItem) == nTargetId)
+        if (PLRARMORY_IsItem(pItem, pTargets[nBodyLoc - nFirst]))
         {
             continue;
         }
@@ -845,24 +828,24 @@ static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPla
 
 // Equip the loadout's items at locations nFirst..nLast that are still empty. The items are found wherever the player
 // keeps them; one the mercenary wears was moved to the player's stash by PLRARMORY_UnequipMerc first.
-static void PLRARMORY_EquipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const uint32_t* pTargetIds, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+static void PLRARMORY_EquipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc* pTargets, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
 {
     for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
     {
-        const uint32_t nTargetId = pTargetIds[nBodyLoc - nFirst];
-        if (!nTargetId || pStatus[nBodyLoc - nFirst] != ARMORY_LOC_OK)
+        const D2ArmoryItemRefStrc& tTarget = pTargets[nBodyLoc - nFirst];
+        if (!tTarget.nId || pStatus[nBodyLoc - nFirst] != ARMORY_LOC_OK)
         {
             continue;
         }
 
         D2UnitStrc* pCurrent = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
-        if (pCurrent && PLRARMORY_GetItemId(pCurrent) == nTargetId)
+        if (PLRARMORY_IsItem(pCurrent, tTarget))
         {
             continue;
         }
 
         D2UnitStrc* pOwner = nullptr;
-        D2UnitStrc* pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+        D2UnitStrc* pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
         if (pItem && pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
         {
             // Worn at another location of the player (the other ring, the other weapon set): free it first.
@@ -873,7 +856,7 @@ static void PLRARMORY_EquipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlaye
                 continue;
             }
 
-            pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+            pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
         }
 
         if (!pItem || pOwner != pPlayer || pItem->dwAnimMode != IMODE_STORED)
@@ -895,8 +878,8 @@ static void PLRARMORY_UnequipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2Unit
 {
     for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
     {
-        const uint32_t nTargetId = pSlot->nMercItemIds[i];
-        if (nTargetId == ARMORY_MERC_NOT_SAVED)
+        const D2ArmoryItemRefStrc& tTarget = pSlot->tMercItems[i];
+        if (tTarget.nId == ARMORY_MERC_NOT_SAVED)
         {
             continue;
         }
@@ -907,7 +890,7 @@ static void PLRARMORY_UnequipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2Unit
             continue;
         }
 
-        if (nTargetId && PLRARMORY_GetItemId(pItem) == nTargetId)
+        if (PLRARMORY_IsItem(pItem, tTarget))
         {
             continue;
         }
@@ -923,20 +906,20 @@ static void PLRARMORY_EquipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitSt
 {
     for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
     {
-        const uint32_t nTargetId = pSlot->nMercItemIds[i];
-        if (!nTargetId || nTargetId == ARMORY_MERC_NOT_SAVED || pStatus[i] != ARMORY_LOC_OK)
+        const D2ArmoryItemRefStrc& tTarget = pSlot->tMercItems[i];
+        if (!tTarget.nId || tTarget.nId == ARMORY_MERC_NOT_SAVED || pStatus[i] != ARMORY_LOC_OK)
         {
             continue;
         }
 
         D2UnitStrc* pCurrent = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, gnArmoryMercBodyLocs[i]);
-        if (pCurrent && PLRARMORY_GetItemId(pCurrent) == nTargetId)
+        if (PLRARMORY_IsItem(pCurrent, tTarget))
         {
             continue;
         }
 
         D2UnitStrc* pOwner = nullptr;
-        D2UnitStrc* pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+        D2UnitStrc* pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
         if (pItem && pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
         {
             // The player wears it (the player's equipment was set first): the loadout gives it to the mercenary.
@@ -946,7 +929,7 @@ static void PLRARMORY_EquipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitSt
                 continue;
             }
 
-            pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+            pItem = PLRARMORY_FindItem(pGame, pPlayer, tTarget, &pOwner);
         }
 
         if (!pItem || pOwner != pPlayer || pItem->dwAnimMode != IMODE_STORED)
@@ -1104,7 +1087,7 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     int32_t bHasMercItems = 0;
     for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
     {
-        bHasMercItems |= tSlot.nMercItemIds[i] != 0 && tSlot.nMercItemIds[i] != ARMORY_MERC_NOT_SAVED;
+        bHasMercItems |= tSlot.tMercItems[i].nId != 0 && tSlot.tMercItems[i].nId != ARMORY_MERC_NOT_SAVED;
     }
 
     if (pMerc && SUNIT_IsDead(pMerc))
@@ -1119,13 +1102,13 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
 
     // 1. Take off what the loadout does not want: the player's first set and other locations, the switch set (swapped
     //    into the hands, where its items take part in nothing until swapped back), then the mercenary.
-    PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+    PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
 
     int32_t nItemStatus = 0;
     const int32_t bSwapped = ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
     if (bSwapped)
     {
-        PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+        PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
         ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
     }
 
@@ -1142,10 +1125,10 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     PLAYERPETS_UpdatePetLimits(pGame, pPlayer);
 
     // 3. Put on what the loadout wants: first set, switch set (swapped into the hands again), mercenary.
-    PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+    PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
     if (bSwapped && ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
     {
-        PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+        PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
         ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
     }
 
@@ -1157,7 +1140,7 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     {
         for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
         {
-            if (tSlot.nMercItemIds[i] != 0 && tSlot.nMercItemIds[i] != ARMORY_MERC_NOT_SAVED)
+            if (tSlot.tMercItems[i].nId != 0 && tSlot.tMercItems[i].nId != ARMORY_MERC_NOT_SAVED)
             {
                 pReport->nMercLocs[i] = ARMORY_LOC_NO_MERC;
             }
@@ -1204,16 +1187,16 @@ static void PLRARMORY_SendPacket(D2ClientStrc* pClient, D2ArmoryPacketSrv12* pPa
     D2GAME_PACKETS_SendPacket_6FC3C710(pClient, pPacket, sizeof(*pPacket));
 }
 
-static uint16_t PLRARMORY_GetItemClassIdForPacket(D2GameStrc* pGame, D2UnitStrc* pPlayer, uint32_t nId)
+static uint16_t PLRARMORY_GetItemClassIdForPacket(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc& tRef)
 {
-    if (nId == ARMORY_MERC_NOT_SAVED)
+    if (tRef.nId == ARMORY_MERC_NOT_SAVED)
     {
         return ARMORY_MERC_ITEM_NOT_SAVED;
     }
 
+    // The class only while the character still has the item: a gone item shows as an empty location.
     D2UnitStrc* pOwner = nullptr;
-    D2UnitStrc* pItem = PLRARMORY_FindItemById(pGame, pPlayer, nId, &pOwner);
-    return pItem ? (uint16_t)pItem->dwClassId : ARMORY_NO_ITEM;
+    return PLRARMORY_FindItem(pGame, pPlayer, tRef, &pOwner) ? tRef.nClassId : ARMORY_NO_ITEM;
 }
 
 void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot)
@@ -1243,10 +1226,10 @@ void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32
         return;
     }
 
-    uint32_t nIds[ARMORY_PLAYER_LOCS + ARMORY_MERC_LOCS] = {};
-    memcpy(nIds, tSlot.nPlayerItemIds, sizeof(tSlot.nPlayerItemIds));
-    memcpy(&nIds[ARMORY_PLAYER_LOCS], tSlot.nMercItemIds, sizeof(tSlot.nMercItemIds));
-    for (int32_t nPart = 0; nPart * ARMORY_ITEMS_PER_PACKET < (int32_t)std::size(nIds); ++nPart)
+    D2ArmoryItemRefStrc tRefs[ARMORY_PLAYER_LOCS + ARMORY_MERC_LOCS] = {};
+    memcpy(tRefs, tSlot.tPlayerItems, sizeof(tSlot.tPlayerItems));
+    memcpy(&tRefs[ARMORY_PLAYER_LOCS], tSlot.tMercItems, sizeof(tSlot.tMercItems));
+    for (int32_t nPart = 0; nPart * ARMORY_ITEMS_PER_PACKET < (int32_t)std::size(tRefs); ++nPart)
     {
         tPacket = {};
         tPacket.nType = ARMORY_SRV_SLOT_ITEMS;
@@ -1256,9 +1239,9 @@ void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32
         {
             const int32_t nIndex = nPart * ARMORY_ITEMS_PER_PACKET + i;
             tPacket.tItems.nItemClassIds[i] = ARMORY_NO_ITEM;
-            if (nIndex < (int32_t)std::size(nIds) && nIds[nIndex])
+            if (nIndex < (int32_t)std::size(tRefs) && tRefs[nIndex].nId)
             {
-                tPacket.tItems.nItemClassIds[i] = PLRARMORY_GetItemClassIdForPacket(pGame, pPlayer, nIds[nIndex]);
+                tPacket.tItems.nItemClassIds[i] = PLRARMORY_GetItemClassIdForPacket(pGame, pPlayer, tRefs[nIndex]);
             }
         }
 

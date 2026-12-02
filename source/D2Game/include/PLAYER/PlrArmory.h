@@ -24,6 +24,16 @@ constexpr uint8_t ARMORY_SAVE_VERSION = 1;
 
 #pragma pack(push, 1)
 
+// An item remembered by a loadout. The id alone is not enough: items move between characters (trades, drops, mules),
+// so another character's item can carry the same id. A loadout takes an item only when all three match; two items that
+// match all three are copies of one item, and either will do.
+struct D2ArmoryItemRefStrc
+{
+	uint32_t nId;								// STAT_ARMORY_ITEMID, 0: the location stays empty
+	uint32_t nSeed;								// the item's start seed (ITEMS_GetItemStartSeed), saved with every non-compact item
+	uint16_t nClassId;							// the item's class (items.txt row)
+};
+
 struct D2ArmoryHotkeyStrc
 {
 	int16_t nSkillId;							// -1: none
@@ -35,8 +45,8 @@ struct D2ArmorySlotStrc
 {
 	uint8_t bUsed;
 	char szName[ARMORY_NAME_LENGTH];
-	uint32_t nPlayerItemIds[ARMORY_PLAYER_LOCS];	// STAT_ARMORY_ITEMID of the item, 0: the location stays empty
-	uint32_t nMercItemIds[ARMORY_MERC_LOCS];
+	D2ArmoryItemRefStrc tPlayerItems[ARMORY_PLAYER_LOCS];
+	D2ArmoryItemRefStrc tMercItems[ARMORY_MERC_LOCS];
 	uint16_t nStatPoints[ARMORY_STAT_COUNT];		// points spent above the class's starting value
 	uint8_t nSkillPoints[ARMORY_SKILL_COUNT];		// hard skill levels
 	int16_t nLeftSkillId;
@@ -48,7 +58,7 @@ struct D2ArmorySlotStrc
 
 #pragma pack(pop)
 
-static_assert(sizeof(D2ArmorySlotStrc) == 173, "The .d2s section depends on this layout");
+static_assert(sizeof(D2ArmoryItemRefStrc) == 10 && sizeof(D2ArmorySlotStrc) == 269, "The .d2s section depends on this layout");
 
 struct D2ArmoryStrc
 {
@@ -57,7 +67,7 @@ struct D2ArmoryStrc
 	D2ArmorySlotStrc tSlots[ARMORY_SLOT_COUNT];
 };
 
-// A merc item id that means "the mercenary was not there when the loadout was saved: leave its equipment alone".
+// A merc item reference whose nId means "the mercenary was not there when the loadout was saved: leave its equipment alone".
 constexpr uint32_t ARMORY_MERC_NOT_SAVED = 0xFFFFFFFFu;
 
 enum D2ArmoryResult : uint8_t
