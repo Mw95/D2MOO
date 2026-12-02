@@ -47,6 +47,7 @@
 #include "PLAYER/PlayerList.h"
 #include "PLAYER/PlayerPets.h"
 #include "PLAYER/PlayerStats.h"
+#include "PLAYER/PlrArmory.h"
 #include "PLAYER/PlrIntro.h"
 #include "PLAYER/PlrModes.h"
 #include "PLAYER/PlrSave2.h"
@@ -4424,7 +4425,11 @@ int32_t __fastcall D2GAME_PACKET_Handler_6FC89320(D2GameStrc* pGame, D2UnitStrc*
         { D2GAME_PACKETCALLBACK_Rcv0x62_ResurrectMerc_6FC86C00, 1 },
         { D2GAME_PACKETCALLBACK_Rcv0x63_ShiftLeftClickItemToBelt_6FC88F80, 1 },
         { D2GAME_PACKETCALLBACK_Rcv0x2E_42_43_64_65_6FC89310, 0 },
+#ifdef D2_ARMORY
+        { PLRARMORY_PacketCallback_Rcv0x65, 0 }, // ARMORY: the armory's commands
+#else
         { D2GAME_PACKETCALLBACK_Rcv0x2E_42_43_64_65_6FC89310, 0 },
+#endif
     };
 
     const uint8_t nHeader = *(uint8_t*)pPacket;

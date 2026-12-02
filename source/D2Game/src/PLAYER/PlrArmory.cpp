@@ -3,6 +3,7 @@
 #ifdef D2_ARMORY
 
 #include <algorithm>
+#include <iterator>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -1191,6 +1192,160 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     }
 
     return pReport->nResult;
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Packets
+
+static void PLRARMORY_SendPacket(D2ClientStrc* pClient, D2ArmoryPacketSrv12* pPacket)
+{
+    pPacket->nHeader = ARMORY_SERVER_PACKET;
+    D2GAME_PACKETS_SendPacket_6FC3C710(pClient, pPacket, sizeof(*pPacket));
+}
+
+static uint16_t PLRARMORY_GetItemClassIdForPacket(D2GameStrc* pGame, D2UnitStrc* pPlayer, uint32_t nId)
+{
+    if (nId == ARMORY_MERC_NOT_SAVED)
+    {
+        return ARMORY_MERC_ITEM_NOT_SAVED;
+    }
+
+    D2UnitStrc* pOwner = nullptr;
+    D2UnitStrc* pItem = PLRARMORY_FindItemById(pGame, pPlayer, nId, &pOwner);
+    return pItem ? (uint16_t)pItem->dwClassId : ARMORY_NO_ITEM;
+}
+
+void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot)
+{
+    D2ClientStrc* pClient = SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__);
+    if (!pClient || nSlot < 0 || nSlot >= ARMORY_SLOT_COUNT)
+    {
+        return;
+    }
+
+    D2ArmorySlotStrc tSlot = {};
+    if (D2ArmorySlotStrc* pSlot = PLRARMORY_GetSlot(pPlayer, nSlot, 0))
+    {
+        tSlot = *pSlot;
+    }
+
+    D2ArmoryPacketSrv12 tPacket = {};
+    tPacket.nType = ARMORY_SRV_SLOT_HEADER;
+    tPacket.nSlot = (uint8_t)nSlot;
+    tPacket.tHeader.bUsed = tSlot.bUsed;
+    memcpy(tPacket.tHeader.szName, tSlot.szName, sizeof(tPacket.tHeader.szName));
+    memcpy(tPacket.tHeader.nStatPoints, tSlot.nStatPoints, sizeof(tPacket.tHeader.nStatPoints));
+    PLRARMORY_SendPacket(pClient, &tPacket);
+
+    if (!tSlot.bUsed)
+    {
+        return;
+    }
+
+    uint32_t nIds[ARMORY_PLAYER_LOCS + ARMORY_MERC_LOCS] = {};
+    memcpy(nIds, tSlot.nPlayerItemIds, sizeof(tSlot.nPlayerItemIds));
+    memcpy(&nIds[ARMORY_PLAYER_LOCS], tSlot.nMercItemIds, sizeof(tSlot.nMercItemIds));
+    for (int32_t nPart = 0; nPart * ARMORY_ITEMS_PER_PACKET < (int32_t)std::size(nIds); ++nPart)
+    {
+        tPacket = {};
+        tPacket.nType = ARMORY_SRV_SLOT_ITEMS;
+        tPacket.nSlot = (uint8_t)nSlot;
+        tPacket.tItems.nPart = (uint8_t)nPart;
+        for (int32_t i = 0; i < ARMORY_ITEMS_PER_PACKET; ++i)
+        {
+            const int32_t nIndex = nPart * ARMORY_ITEMS_PER_PACKET + i;
+            tPacket.tItems.nItemClassIds[i] = ARMORY_NO_ITEM;
+            if (nIndex < (int32_t)std::size(nIds) && nIds[nIndex])
+            {
+                tPacket.tItems.nItemClassIds[i] = PLRARMORY_GetItemClassIdForPacket(pGame, pPlayer, nIds[nIndex]);
+            }
+        }
+
+        PLRARMORY_SendPacket(pClient, &tPacket);
+    }
+
+    for (int32_t nPart = 0; nPart * ARMORY_SKILLS_PER_PACKET < ARMORY_SKILL_COUNT; ++nPart)
+    {
+        tPacket = {};
+        tPacket.nType = ARMORY_SRV_SLOT_SKILLS;
+        tPacket.nSlot = (uint8_t)nSlot;
+        tPacket.tSkills.nPart = (uint8_t)nPart;
+        memcpy(tPacket.tSkills.nSkillPoints, &tSlot.nSkillPoints[nPart * ARMORY_SKILLS_PER_PACKET], ARMORY_SKILLS_PER_PACKET);
+        PLRARMORY_SendPacket(pClient, &tPacket);
+    }
+}
+
+static void PLRARMORY_SendResult(D2UnitStrc* pPlayer, uint8_t nCommand, int32_t nSlot, const D2ArmoryLoadReportStrc* pReport)
+{
+    D2ClientStrc* pClient = SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__);
+    if (!pClient)
+    {
+        return;
+    }
+
+    D2ArmoryPacketSrv12 tPacket = {};
+    tPacket.nType = ARMORY_SRV_RESULT;
+    tPacket.nSlot = (uint8_t)nSlot;
+    tPacket.tResult.nCommand = nCommand;
+    tPacket.tResult.nResult = pReport->nResult;
+    memcpy(tPacket.tResult.nPlayerLocs, pReport->nPlayerLocs, sizeof(tPacket.tResult.nPlayerLocs));
+    memcpy(tPacket.tResult.nMercLocs, pReport->nMercLocs, sizeof(tPacket.tResult.nMercLocs));
+    tPacket.tResult.nUnspentStatPoints = pReport->nUnspentStatPoints;
+    tPacket.tResult.nUnspentSkillPoints = pReport->nUnspentSkillPoints;
+    PLRARMORY_SendPacket(pClient, &tPacket);
+}
+
+int32_t __fastcall PLRARMORY_PacketCallback_Rcv0x65(D2GameStrc* pGame, D2UnitStrc* pUnit, void* pPacket, int32_t nSize)
+{
+    if (nSize != sizeof(D2ArmoryPacketClt65) || !pUnit || pUnit->dwUnitType != UNIT_PLAYER)
+    {
+        return 3;
+    }
+
+    const D2ArmoryPacketClt65* pPacket65 = (const D2ArmoryPacketClt65*)pPacket;
+    const int32_t nSlot = pPacket65->nSlot;
+
+    char szName[ARMORY_NAME_LENGTH] = {};
+    memcpy(szName, pPacket65->szName, sizeof(szName));
+    szName[ARMORY_NAME_LENGTH - 1] = '\0';
+
+    D2ArmoryLoadReportStrc tReport = {};
+    switch (pPacket65->nCommand)
+    {
+    case ARMORY_CMD_REQUEST_STATE:
+        for (int32_t i = 0; i < ARMORY_SLOT_COUNT; ++i)
+        {
+            PLRARMORY_SendSlot(pGame, pUnit, i);
+        }
+        return 0;
+
+    case ARMORY_CMD_SAVE:
+        tReport.nResult = PLRARMORY_SaveSlot(pGame, pUnit, nSlot, szName);
+        break;
+
+    case ARMORY_CMD_LOAD:
+        PLRARMORY_LoadSlot(pGame, pUnit, nSlot, &tReport);
+        break;
+
+    case ARMORY_CMD_RENAME:
+        tReport.nResult = PLRARMORY_RenameSlot(pUnit, nSlot, szName);
+        break;
+
+    case ARMORY_CMD_CLEAR:
+        tReport.nResult = PLRARMORY_ClearSlot(pUnit, nSlot);
+        break;
+
+    default:
+        return 3;
+    }
+
+    if (nSlot >= 0 && nSlot < ARMORY_SLOT_COUNT)
+    {
+        PLRARMORY_SendSlot(pGame, pUnit, nSlot);
+    }
+
+    PLRARMORY_SendResult(pUnit, pPacket65->nCommand, nSlot, &tReport);
+    return 0;
 }
 
 #endif

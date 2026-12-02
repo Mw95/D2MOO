@@ -93,6 +93,91 @@ struct D2ArmoryLoadReportStrc
 
 constexpr uint32_t ARMORY_LOAD_COOLDOWN_MS = 2000;
 
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Packets. The original D2Net.dll checks every packet's size, so the armory uses ids it already accepts that the game
+// never sends: client 0x65 (17 bytes, a no-op in 1.10) and server 0x12 (26 bytes, declared, never sent).
+// D2Client's armory.h has the same layouts.
+
+constexpr uint8_t ARMORY_CLIENT_PACKET = 0x65;
+constexpr uint8_t ARMORY_SERVER_PACKET = 0x12;
+
+enum D2ArmoryCommand : uint8_t
+{
+	ARMORY_CMD_REQUEST_STATE = 0,		// send every slot
+	ARMORY_CMD_SAVE,
+	ARMORY_CMD_LOAD,
+	ARMORY_CMD_RENAME,
+	ARMORY_CMD_CLEAR,
+};
+
+enum D2ArmoryServerPacketType : uint8_t
+{
+	ARMORY_SRV_SLOT_HEADER = 0,		// used, name, stat points
+	ARMORY_SRV_SLOT_ITEMS,			// item class ids, ARMORY_ITEMS_PER_PACKET a part
+	ARMORY_SRV_SLOT_SKILLS,			// hard skill levels, ARMORY_SKILLS_PER_PACKET a part
+	ARMORY_SRV_RESULT,				// the result of a command
+};
+
+constexpr int32_t ARMORY_ITEMS_PER_PACKET = 11;
+constexpr int32_t ARMORY_SKILLS_PER_PACKET = 15;
+constexpr uint16_t ARMORY_NO_ITEM = 0xFFFF;		// location empty, or the item is no longer the character's
+constexpr uint16_t ARMORY_MERC_ITEM_NOT_SAVED = 0xFFFE;
+
+#pragma pack(push, 1)
+
+struct D2ArmoryPacketClt65
+{
+	uint8_t nHeader;							// ARMORY_CLIENT_PACKET
+	uint8_t nCommand;							// D2ArmoryCommand
+	uint8_t nSlot;
+	char szName[ARMORY_NAME_LENGTH];			// ARMORY_CMD_SAVE, ARMORY_CMD_RENAME
+};
+
+struct D2ArmoryPacketSrv12
+{
+	uint8_t nHeader;							// ARMORY_SERVER_PACKET
+	uint8_t nType;							// D2ArmoryServerPacketType
+	uint8_t nSlot;
+	union
+	{
+		struct
+		{
+			uint8_t bUsed;
+			char szName[ARMORY_NAME_LENGTH];
+			uint16_t nStatPoints[ARMORY_STAT_COUNT];
+		} tHeader;
+
+		struct
+		{
+			uint8_t nPart;					// items nPart * ARMORY_ITEMS_PER_PACKET ..: the player's 12 locations, then the mercenary's 4
+			uint16_t nItemClassIds[ARMORY_ITEMS_PER_PACKET];
+		} tItems;
+
+		struct
+		{
+			uint8_t nPart;
+			uint8_t nSkillPoints[ARMORY_SKILLS_PER_PACKET];
+		} tSkills;
+
+		struct
+		{
+			uint8_t nCommand;				// D2ArmoryCommand
+			uint8_t nResult;				// D2ArmoryResult
+			uint8_t nPlayerLocs[ARMORY_PLAYER_LOCS];
+			uint8_t nMercLocs[ARMORY_MERC_LOCS];
+			uint16_t nUnspentStatPoints;
+			uint16_t nUnspentSkillPoints;
+		} tResult;
+
+		uint8_t data[23];
+	};
+};
+
+#pragma pack(pop)
+
+static_assert(sizeof(D2ArmoryPacketClt65) == 17, "D2Net's size for client packet 0x65");
+static_assert(sizeof(D2ArmoryPacketSrv12) == 26, "D2Net's size for server packet 0x12");
+
 // The armory of a client, nullptr when it has none and bCreate is false.
 D2ArmoryStrc* __fastcall PLRARMORY_GetArmory(D2ClientStrc* pClient, int32_t bCreate);
 // Forget the client's armory. Called when the client leaves its game.
@@ -113,6 +198,11 @@ D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2UnitStrc* pPlayer, int32_t nSlot
 D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlayer);
 // Load slot nSlot: equipment, stat and skill allocation, bindings. Best effort: pReport says what could not be done.
 D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport);
+
+// Packet 0x65's handler, in the table of D2GAME_PACKET_Handler_6FC89320. Returns 3 for a malformed packet, as the others.
+int32_t __fastcall PLRARMORY_PacketCallback_Rcv0x65(D2GameStrc* pGame, D2UnitStrc* pUnit, void* pPacket, int32_t nSize);
+// Send slot nSlot's description (packets 0x12 of the slot types).
+void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot);
 
 // The persistent armory id of an item, 0 if it has none.
 uint32_t __fastcall PLRARMORY_GetItemId(D2UnitStrc* pItem);
