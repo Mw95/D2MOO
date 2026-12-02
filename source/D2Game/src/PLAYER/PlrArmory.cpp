@@ -19,6 +19,8 @@
 #include <D2Dungeon.h>
 #include <D2Items.h>
 #include <DataTbls/MonsterIds.h>
+#include <DataTbls/SkillsIds.h>
+#include <climits>
 
 #include "GAME/Clients.h"
 #include "GAME/SCmd.h"
@@ -1033,6 +1035,22 @@ D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlay
         return ARMORY_RESULT_BUSY;
     }
 
+    // Not while a window of the game holds items or prices the player sees: an NPC (talk, shop, gamble, repair, hire) or the
+    // stash. Both keep the unit the player interacts with. The armory object keeps none.
+    int32_t nInteractType = 0;
+    int32_t nInteractGUID = 0;
+    D2PlayerDataStrc* pPlayerData = UNITS_GetPlayerData(pPlayer);
+    if (SUNIT_GetInteractInfo(pPlayer, &nInteractType, &nInteractGUID) || !pPlayerData || pPlayerData->bBusy)
+    {
+        return ARMORY_RESULT_BUSY;
+    }
+
+    // Not shapeshifted: the skills are reset below, and the form would outlive the skill that holds it.
+    if (STATES_IsUnitShapeShifted(pPlayer))
+    {
+        return ARMORY_RESULT_BUSY;
+    }
+
     D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 0);
     if (pArmory && pArmory->dwLastLoadTick && GetTickCount() - pArmory->dwLastLoadTick < ARMORY_LOAD_COOLDOWN_MS)
     {
@@ -1040,6 +1058,120 @@ D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlay
     }
 
     return ARMORY_RESULT_OK;
+}
+
+// The locations of the report that failed on requirements. With bRetry, they are marked OK again, for another pass.
+static int32_t PLRARMORY_CountAndRetryRequirements(D2ArmoryLoadReportStrc* pReport, int32_t bRetry)
+{
+    int32_t nCount = 0;
+    auto Visit = [&](uint8_t& nStatus) {
+        if (nStatus == ARMORY_LOC_REQUIREMENTS)
+        {
+            ++nCount;
+            if (bRetry)
+            {
+                nStatus = ARMORY_LOC_OK;
+            }
+        }
+    };
+
+    for (uint8_t& nStatus : pReport->nPlayerLocs)
+    {
+        Visit(nStatus);
+    }
+
+    for (uint8_t& nStatus : pReport->nMercLocs)
+    {
+        Visit(nStatus);
+    }
+
+    return nCount;
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Load: effects of the player's own skills
+//
+// A load is a respec: what the player's skills did before it (buffs, auras, summons) was made at levels the player may
+// no longer have, or by skills the player no longer has. All of it ends; the auras start again from the skills selected
+// by the loadout.
+
+// End every state on pUnit that a skill of pCaster put there: the caster's own buffs and auras, and the Battle Orders,
+// auras and the like it gave other players and their pets.
+static void PLRARMORY_RemoveSkillStatesFrom(D2UnitStrc* pUnit, D2UnitStrc* pCaster)
+{
+    if (!pUnit)
+    {
+        return;
+    }
+
+    for (int32_t nState = 0; nState < sgptDataTables->nStatesTxtRecordCount; ++nState)
+    {
+        if (!STATES_CheckState(pUnit, nState))
+        {
+            continue;
+        }
+
+        D2StatListStrc* pStatList = STATLIST_GetStatListFromUnitAndState(pUnit, nState);
+        if (!pStatList || STATLIST_GetOwnerType(pStatList) != UNIT_PLAYER || STATLIST_GetOwnerGUID(pStatList) != (D2UnitGUID)pCaster->dwUnitId
+            || STATLIST_GetSkillId(pStatList) <= 0)
+        {
+            continue;
+        }
+
+        // As the game cures a state (D2GAME_NPC_RemoveStates_6FCCAF30, SKILLS_RemoveStatesOnHit).
+        D2Common_10474(pUnit, pStatList);
+        STATLIST_FreeStatList(pStatList);
+        STATES_ToggleState(pUnit, nState, 0);
+    }
+}
+
+static void __fastcall PLRARMORY_PetIterate_RemoveSkillStates(D2GameStrc* pGame, D2UnitStrc* pOwner, D2UnitStrc* pPet, void* pCaster)
+{
+    PLRARMORY_RemoveSkillStatesFrom(pPet, (D2UnitStrc*)pCaster);
+}
+
+static void __fastcall PLRARMORY_PlayerIterate_RemoveSkillStates(D2GameStrc* pGame, D2UnitStrc* pPlayer, void* pCaster)
+{
+    PLRARMORY_RemoveSkillStatesFrom(pPlayer, (D2UnitStrc*)pCaster);
+    PLAYERPETS_IteratePets(pGame, pPlayer, PLRARMORY_PetIterate_RemoveSkillStates, pCaster);
+}
+
+static void PLRARMORY_RemoveSkillStates(D2GameStrc* pGame, D2UnitStrc* pPlayer)
+{
+    SUNIT_IterateLivingPlayers(pGame, PLRARMORY_PlayerIterate_RemoveSkillStates, pPlayer);
+}
+
+// Dismiss the player's summons, all but the mercenary. An Iron Golem stays while the player still has the skill: its item
+// would be lost with it (PLRSAVE2_WriteIronGolemSection saves the golem's item only then, as the original game does).
+static void PLRARMORY_RemoveSummons(D2GameStrc* pGame, D2UnitStrc* pPlayer)
+{
+    D2PlayerDataStrc* pPlayerData = UNITS_GetPlayerData(pPlayer);
+    if (!pPlayerData || !pPlayerData->pPlayerPets)
+    {
+        return;
+    }
+
+    D2UnitStrc* pIronGolem = PLAYERPETS_GetFirstPetByType(pGame, pPlayer, PETTYPE_GOLEM, 0);
+    D2SkillStrc* pIronGolemSkill = SKILLS_GetSkillById(pPlayer, SKILL_IRONGOLEM, -1);
+    const int32_t bKeepGolem = pIronGolem && pIronGolem->dwClassId == MONSTER_IRONGOLEM && pIronGolemSkill
+        && SKILLS_GetSkillLevel(pPlayer, pIronGolemSkill, 0) > 0;
+
+    for (int32_t nPetType = 1; nPetType < sgptDataTables->nPetTypeTxtRecordCount; ++nPetType)
+    {
+        if (nPetType == PETTYPE_HIREABLE || (nPetType == PETTYPE_GOLEM && bKeepGolem))
+        {
+            continue;
+        }
+
+        // As D2GAME_KillPlayerPets_6FC7CD10 does for every list but the mercenary's.
+        D2PetListStrc* pPetList = PLAYERPETS_GetPetListFromPetType(pPlayerData->pPlayerPets, nPetType);
+        if (pPetList)
+        {
+            PLAYERPETS_ClearPetList(pGame, pPlayer, pPetList, 0, 0);
+        }
+    }
+
+    PLAYERPETS_UpdatePetLimits(pGame, pPlayer);
 }
 
 D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport)
@@ -1100,6 +1232,9 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
         INVENTORY_AllocInventory(nullptr, pMerc);
     }
 
+    // 0. End what the player's skills did before the respec (buffs and auras on everyone, summons below).
+    PLRARMORY_RemoveSkillStates(pGame, pPlayer);
+
     // 1. Take off what the loadout does not want: the player's first set and other locations, the switch set (swapped
     //    into the hands, where its items take part in nothing until swapped back), then the mercenary.
     PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
@@ -1122,21 +1257,37 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     PLRARMORY_ResetSkillPoints(pPlayer, pClient);
     pReport->nUnspentStatPoints = (uint16_t)PLRARMORY_SpendStatPoints(pPlayer, &tSlot);
     pReport->nUnspentSkillPoints = (uint16_t)PLRARMORY_SpendSkillPoints(pPlayer, &tSlot);
-    PLAYERPETS_UpdatePetLimits(pGame, pPlayer);
+    PLRARMORY_RemoveSummons(pGame, pPlayer);
 
-    // 3. Put on what the loadout wants: first set, switch set (swapped into the hands again), mercenary.
-    PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
-    if (bSwapped && ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
+    // 3. Put on what the loadout wants: first set, switch set (swapped into the hands again), mercenary. An item can meet its
+    //    requirements only through another item of the loadout (+Strength on a ring for the armor): what failed on its
+    //    requirements is tried again while a pass puts anything on.
+    int32_t nFailed = INT32_MAX;
+    for (;;)
     {
-        PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
-        ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
+        PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+        if (bSwapped && ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
+        {
+            PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.tPlayerItems[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+            ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
+        }
+
+        if (pMerc && pMerc->pInventory)
+        {
+            PLRARMORY_EquipMerc(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
+        }
+
+        const int32_t nNowFailed = PLRARMORY_CountAndRetryRequirements(pReport, 0);
+        if (!nNowFailed || nNowFailed >= nFailed)
+        {
+            break;
+        }
+
+        nFailed = nNowFailed;
+        PLRARMORY_CountAndRetryRequirements(pReport, 1);
     }
 
-    if (pMerc && pMerc->pInventory)
-    {
-        PLRARMORY_EquipMerc(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
-    }
-    else if (bHasMercItems)
+    if ((!pMerc || !pMerc->pInventory) && bHasMercItems)
     {
         for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
         {

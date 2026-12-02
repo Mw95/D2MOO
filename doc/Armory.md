@@ -13,6 +13,11 @@ spends them again as the loadout says, moves the remembered items out of the sta
 character and the mercenary, and puts what they wore before into the stash (or the inventory when the stash is full).
 Nothing is created or copied: a remembered item that is gone (sold, dropped, traded) is skipped and reported.
 
+A load is a respec, so it also ends what the character's skills did before it: its buffs and auras (on itself, on other
+players and on their pets) and its summons, all but the mercenary and an Iron Golem whose skill the character keeps (the
+golem's item would be lost). Auras start again from the skills the loadout selects. Loading is refused while dead,
+casting, trading, holding an item, talking to an NPC or using the stash, and while shapeshifted.
+
 Build with `-DD2MOO_WITH_ARMORY=ON` (the default on this branch). The option defines `D2_ARMORY` for every target.
 
 ## What it needs at run time
