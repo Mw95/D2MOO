@@ -50,6 +50,7 @@ static void PLRARMORY_ResetSlot(D2ArmorySlotStrc* pSlot)
     pSlot->nRightSkillId = -1;
     pSlot->nSwitchLeftSkillId = -1;
     pSlot->nSwitchRightSkillId = -1;
+    pSlot->nMercSlot = ARMORY_NO_SLOT;
     for (D2ArmoryHotkeyStrc& tHotkey : pSlot->tHotkeys)
     {
         tHotkey.nSkillId = -1;
@@ -57,16 +58,23 @@ static void PLRARMORY_ResetSlot(D2ArmorySlotStrc* pSlot)
     }
 }
 
+static void PLRARMORY_ResetSlot(D2ArmoryMercSlotStrc* pMercSlot)
+{
+    memset(pMercSlot, 0, sizeof(*pMercSlot));
+}
+
 static void PLRARMORY_ResetArmory(D2ArmoryStrc* pArmory)
 {
     pArmory->dwNextItemId = 0;
     pArmory->dwLastLoadTick = 0;
     pArmory->nActiveSlot = ARMORY_NO_ACTIVE_SLOT;
+    pArmory->nActiveMercSlot = ARMORY_NO_ACTIVE_SLOT;
     pArmory->nObjectGUID = -1;
     memset(pArmory->dwSentItemHash, 0, sizeof(pArmory->dwSentItemHash));
     for (int32_t i = 0; i < ARMORY_SLOT_COUNT; ++i)
     {
         PLRARMORY_ResetSlot(&pArmory->tSlots[i]);
+        PLRARMORY_ResetSlot(&pArmory->tMercSlots[i]);
         for (D2ArmoryHeldItem& tHeld : pArmory->tHeld[i])
         {
             tHeld.clear();
@@ -110,18 +118,19 @@ void __fastcall PLRARMORY_FreeArmory(D2ClientStrc* pClient)
     gArmories.erase(pClient);
 }
 
-// Section layout (version 2):
-//   'A' 'R', version, slot count, next item id (4 bytes), active slot (ARMORY_NO_ACTIVE_SLOT: none),
-//   then per slot: D2ArmorySlotStrc, the number of held items (1), and per held item: location (1), length (2), bytes;
-//   then the damaged items Clear set aside: their number (2), and per item: length (2), bytes.
-constexpr int32_t ARMORY_SECTION_HEADER_SIZE = 2 + 1 + 1 + 4 + 1;
+// Section layout (version 3):
+//   'A' 'R', version, slot count, next item id (4 bytes), active player loadout, active mercenary loadout
+//   (ARMORY_NO_ACTIVE_SLOT: none), then per slot: D2ArmorySlotStrc, D2ArmoryMercSlotStrc, the number of held items (1),
+//   and per held item: location (1), length (2), bytes; then the damaged items Clear set aside: their number (2), and per
+//   item: length (2), bytes.
+constexpr int32_t ARMORY_SECTION_HEADER_SIZE = 2 + 1 + 1 + 4 + 1 + 1;
 
 static int32_t PLRARMORY_GetSaveSectionSize(const D2ArmoryStrc* pArmory)
 {
     int32_t nSize = ARMORY_SECTION_HEADER_SIZE;
     for (int32_t i = 0; i < ARMORY_SLOT_COUNT; ++i)
     {
-        nSize += sizeof(D2ArmorySlotStrc) + 1;
+        nSize += sizeof(D2ArmorySlotStrc) + sizeof(D2ArmoryMercSlotStrc) + 1;
         for (const D2ArmoryHeldItem& tHeld : pArmory->tHeld[i])
         {
             if (!tHeld.empty())
@@ -178,11 +187,14 @@ int32_t __fastcall PLRARMORY_WriteSaveSection(D2ClientStrc* pClient, uint8_t** p
     memcpy(pData, &pArmory->dwNextItemId, sizeof(uint32_t));
     pData += sizeof(uint32_t);
     *pData++ = pArmory->nActiveSlot;
+    *pData++ = pArmory->nActiveMercSlot;
 
     for (int32_t i = 0; i < ARMORY_SLOT_COUNT; ++i)
     {
         memcpy(pData, &pArmory->tSlots[i], sizeof(D2ArmorySlotStrc));
         pData += sizeof(D2ArmorySlotStrc);
+        memcpy(pData, &pArmory->tMercSlots[i], sizeof(D2ArmoryMercSlotStrc));
+        pData += sizeof(D2ArmoryMercSlotStrc);
 
         uint8_t* pCount = pData++;
         *pCount = 0;
@@ -220,7 +232,7 @@ int32_t __fastcall PLRARMORY_WriteSaveSection(D2ClientStrc* pClient, uint8_t** p
     return 0;
 }
 
-// Parses a version-2 section into pArmory. False when it is not one or is cut short.
+// Parses a version-3 section into pArmory. False when it is not one or is cut short.
 static bool PLRARMORY_ParseSaveSection(D2ArmoryStrc* pArmory, const uint8_t* pSection, const uint8_t* pEnd, const uint8_t** ppSectionEnd)
 {
     const uint8_t* pData = pSection;
@@ -232,18 +244,22 @@ static bool PLRARMORY_ParseSaveSection(D2ArmoryStrc* pArmory, const uint8_t* pSe
     const int32_t nSlotCount = pData[3];
     memcpy(&pArmory->dwNextItemId, &pData[4], sizeof(uint32_t));
     pArmory->nActiveSlot = pData[8] < ARMORY_SLOT_COUNT ? pData[8] : ARMORY_NO_ACTIVE_SLOT;
+    pArmory->nActiveMercSlot = pData[9] < ARMORY_SLOT_COUNT ? pData[9] : ARMORY_NO_ACTIVE_SLOT;
     pData += ARMORY_SECTION_HEADER_SIZE;
 
     for (int32_t i = 0; i < nSlotCount; ++i)
     {
         D2ArmorySlotStrc tSlot = {};
-        if (pData + sizeof(D2ArmorySlotStrc) + 1 > pEnd)
+        D2ArmoryMercSlotStrc tMercSlot = {};
+        if (pData + sizeof(D2ArmorySlotStrc) + sizeof(D2ArmoryMercSlotStrc) + 1 > pEnd)
         {
             return false;
         }
 
         memcpy(&tSlot, pData, sizeof(D2ArmorySlotStrc));
         pData += sizeof(D2ArmorySlotStrc);
+        memcpy(&tMercSlot, pData, sizeof(D2ArmoryMercSlotStrc));
+        pData += sizeof(D2ArmoryMercSlotStrc);
 
         const int32_t nHeldCount = *pData++;
         for (int32_t nHeld = 0; nHeld < nHeldCount; ++nHeld)
@@ -274,7 +290,15 @@ static bool PLRARMORY_ParseSaveSection(D2ArmoryStrc* pArmory, const uint8_t* pSe
         {
             tSlot.szName[ARMORY_NAME_LENGTH - 1] = '\0';
             tSlot.bUsed = tSlot.bUsed ? 1 : 0;
+            if (tSlot.nMercSlot >= ARMORY_SLOT_COUNT)
+            {
+                tSlot.nMercSlot = ARMORY_NO_SLOT;
+            }
+
             pArmory->tSlots[i] = tSlot;
+            tMercSlot.szName[ARMORY_NAME_LENGTH - 1] = '\0';
+            tMercSlot.bUsed = tMercSlot.bUsed ? 1 : 0;
+            pArmory->tMercSlots[i] = tMercSlot;
         }
     }
 
@@ -314,6 +338,11 @@ static bool PLRARMORY_ParseSaveSection(D2ArmoryStrc* pArmory, const uint8_t* pSe
         pArmory->nActiveSlot = ARMORY_NO_ACTIVE_SLOT;
     }
 
+    if (pArmory->nActiveMercSlot != ARMORY_NO_ACTIVE_SLOT && !pArmory->tMercSlots[pArmory->nActiveMercSlot].bUsed)
+    {
+        pArmory->nActiveMercSlot = ARMORY_NO_ACTIVE_SLOT;
+    }
+
     *ppSectionEnd = pData;
     return true;
 }
@@ -329,7 +358,8 @@ void __fastcall PLRARMORY_ReadSaveSection(D2ClientStrc* pClient, uint8_t** ppSec
     D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(pClient, 1);
     PLRARMORY_ResetArmory(pArmory);
 
-    // Version 1 (references only, the armory before its storage) was never released: an empty armory.
+    // Version 1 (references only, the armory before its storage) was never released: an empty armory. Version 2 (player
+    // and mercenary in one loadout) was not released either; it is not converted: unreadable below, kept as it is.
     if (pSection + 3 <= pEnd && pSection[2] == 1)
     {
         *ppSection = (uint8_t*)pEnd;
@@ -422,7 +452,7 @@ static D2ArmoryItemRefStrc PLRARMORY_RememberItem(D2ArmoryStrc* pArmory, D2UnitS
 // Whether pItem is the item the reference remembers.
 static bool PLRARMORY_IsItem(D2UnitStrc* pItem, const D2ArmoryItemRefStrc& tRef)
 {
-    return pItem && tRef.nId && tRef.nId != ARMORY_MERC_NOT_SAVED
+    return pItem && tRef.nId
         && PLRARMORY_GetItemId(pItem) == tRef.nId
         && pItem->dwClassId == tRef.nClassId
         && (uint32_t)ITEMS_GetItemStartSeed(pItem) == tRef.nSeed;
@@ -431,7 +461,7 @@ static bool PLRARMORY_IsItem(D2UnitStrc* pItem, const D2ArmoryItemRefStrc& tRef)
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Save, rename, clear
 
-static void PLRARMORY_CopyName(D2ArmorySlotStrc* pSlot, int32_t nSlot, const char* szName)
+static void PLRARMORY_CopyName(char (&szDest)[ARMORY_NAME_LENGTH], int32_t nSlot, int32_t bMerc, const char* szName)
 {
     int32_t nLength = 0;
     if (szName)
@@ -439,16 +469,16 @@ static void PLRARMORY_CopyName(D2ArmorySlotStrc* pSlot, int32_t nSlot, const cha
         for (; nLength < ARMORY_NAME_LENGTH - 1 && szName[nLength]; ++nLength)
         {
             const char c = szName[nLength];
-            pSlot->szName[nLength] = (c >= ' ' && c <= '~') ? c : '?';
+            szDest[nLength] = (c >= ' ' && c <= '~') ? c : '?';
         }
     }
 
     if (!nLength)
     {
-        nLength = wsprintfA(pSlot->szName, "Loadout %d", nSlot + 1);
+        nLength = wsprintfA(szDest, bMerc ? "Mercenary %d" : "Loadout %d", nSlot + 1);
     }
 
-    pSlot->szName[nLength] = '\0';
+    szDest[nLength] = '\0';
 }
 
 static D2ArmorySlotStrc* PLRARMORY_GetSlot(D2UnitStrc* pPlayer, int32_t nSlot, int32_t bCreate)
@@ -519,10 +549,40 @@ static bool PLRARMORY_RecordPlan(D2UnitStrc* pPlayer, D2ClientStrc* pClient, D2A
     return true;
 }
 
-D2ArmoryResult __fastcall PLRARMORY_RenameSlot(D2UnitStrc* pPlayer, int32_t nSlot, const char* szName)
+D2ArmoryResult __fastcall PLRARMORY_RenameSlot(D2UnitStrc* pPlayer, int32_t nSlot, int32_t bMerc, const char* szName)
 {
     D2ArmorySlotStrc* pSlot = PLRARMORY_GetSlot(pPlayer, nSlot, 0);
     if (!pSlot)
+    {
+        return ARMORY_RESULT_BAD_SLOT;
+    }
+
+    D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 0);
+    if (bMerc)
+    {
+        D2ArmoryMercSlotStrc* pMercSlot = &pArmory->tMercSlots[nSlot];
+        if (!pMercSlot->bUsed)
+        {
+            return ARMORY_RESULT_EMPTY_SLOT;
+        }
+
+        PLRARMORY_CopyName(pMercSlot->szName, nSlot, 1, szName);
+        return ARMORY_RESULT_OK;
+    }
+
+    if (!pSlot->bUsed)
+    {
+        return ARMORY_RESULT_EMPTY_SLOT;
+    }
+
+    PLRARMORY_CopyName(pSlot->szName, nSlot, 0, szName);
+    return ARMORY_RESULT_OK;
+}
+
+D2ArmoryResult __fastcall PLRARMORY_LinkSlot(D2UnitStrc* pPlayer, int32_t nSlot, int32_t nMercSlot)
+{
+    D2ArmorySlotStrc* pSlot = PLRARMORY_GetSlot(pPlayer, nSlot, 0);
+    if (!pSlot || (nMercSlot != ARMORY_NO_SLOT && (nMercSlot < 0 || nMercSlot >= ARMORY_SLOT_COUNT)))
     {
         return ARMORY_RESULT_BAD_SLOT;
     }
@@ -532,7 +592,13 @@ D2ArmoryResult __fastcall PLRARMORY_RenameSlot(D2UnitStrc* pPlayer, int32_t nSlo
         return ARMORY_RESULT_EMPTY_SLOT;
     }
 
-    PLRARMORY_CopyName(pSlot, nSlot, szName);
+    D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 0);
+    if (nMercSlot != ARMORY_NO_SLOT && !pArmory->tMercSlots[nMercSlot].bUsed)
+    {
+        return ARMORY_RESULT_EMPTY_SLOT;
+    }
+
+    pSlot->nMercSlot = (uint8_t)nMercSlot;
     return ARMORY_RESULT_OK;
 }
 
@@ -737,7 +803,7 @@ constexpr uint8_t gnArmoryMercBodyLocs[ARMORY_MERC_LOCS] = { BODYLOC_HEAD, BODYL
 static D2UnitStrc* PLRARMORY_FindItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryItemRefStrc& tRef, D2UnitStrc** ppOwner)
 {
     *ppOwner = nullptr;
-    if (!tRef.nId || tRef.nId == ARMORY_MERC_NOT_SAVED)
+    if (!tRef.nId)
     {
         return nullptr;
     }
@@ -837,6 +903,31 @@ static D2UnitStrc* PLRARMORY_TakeMercItemToCursor(D2GameStrc* pGame, D2UnitStrc*
     return pCursorItem;
 }
 
+// What packet 0x61 lets a mercenary of class nMercClass wear, without the requirements.
+static bool PLRARMORY_MercClassTakes(int32_t nMercClass, D2UnitStrc* pItem)
+{
+    if (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_ARMOR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_HELM))
+    {
+        return true;
+    }
+
+    switch (nMercClass)
+    {
+    case MONSTER_ROGUEHIRE:
+        return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_BOW);
+    case MONSTER_ACT2HIRE:
+        return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SPEAR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_POLEARM);
+    case MONSTER_ACT3HIRE:
+        return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SHIELD) || (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) && !ITEMS_CheckWeaponIfTwoHanded(pItem));
+    case MONSTER_ACT5HIRE1:
+        return (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_AXE) && !ITEMS_CheckWeaponIfTwoHanded(pItem)) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_PRIMAL_HELM);
+    case MONSTER_ACT5HIRE2:
+        return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_PRIMAL_HELM);
+    default:
+        return false;
+    }
+}
+
 // What packet 0x61 lets a mercenary wear, and its requirements.
 static int32_t PLRARMORY_CanMercEquip(D2UnitStrc* pMerc, D2UnitStrc* pItem)
 {
@@ -845,42 +936,13 @@ static int32_t PLRARMORY_CanMercEquip(D2UnitStrc* pMerc, D2UnitStrc* pItem)
         return 0;
     }
 
-    int32_t bCanBeEquipped = 0;
-    if (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_ARMOR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_HELM))
-    {
-        bCanBeEquipped = 1;
-    }
-    else
-    {
-        switch (pMerc->dwClassId)
-        {
-        case MONSTER_ROGUEHIRE:
-            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_BOW);
-            break;
-        case MONSTER_ACT2HIRE:
-            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SPEAR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_POLEARM);
-            break;
-        case MONSTER_ACT3HIRE:
-            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SHIELD) || (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) && !ITEMS_CheckWeaponIfTwoHanded(pItem));
-            break;
-        case MONSTER_ACT5HIRE1:
-            bCanBeEquipped = (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_AXE) && !ITEMS_CheckWeaponIfTwoHanded(pItem)) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_PRIMAL_HELM);
-            break;
-        case MONSTER_ACT5HIRE2:
-            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_PRIMAL_HELM);
-            break;
-        default:
-            break;
-        }
-    }
-
-    return bCanBeEquipped && ITEMS_CheckRequirements(pItem, pMerc, 0, nullptr, nullptr, nullptr);
+    return PLRARMORY_MercClassTakes(pMerc->dwClassId, pItem) && ITEMS_CheckRequirements(pItem, pMerc, 0, nullptr, nullptr, nullptr);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // The dolls
 //
-// Every loadout has a doll: one place per location of the player (12) and of the mercenary (4). An item the armory holds
+// Every loadout has a doll: one place per location, 12 for a player loadout, 4 for a mercenary loadout. An item the armory holds
 // is no unit of the game: it is kept as the bitstream the .d2s keeps for it, socketed items included, at the location of
 // the one loadout that holds it, whose reference there is the item. Holding an item takes it off the cursor; giving it
 // back builds the unit again, as ITEMS_Duplicate does, on the cursor. A location holds one item, and an item comes off
@@ -894,13 +956,36 @@ static bool PLRARMORY_HasItemIdStat()
 
 static bool PLRARMORY_SameRef(const D2ArmoryItemRefStrc& tLeft, const D2ArmoryItemRefStrc& tRight)
 {
-    return tLeft.nId && tLeft.nId != ARMORY_MERC_NOT_SAVED
+    return tLeft.nId
         && tLeft.nId == tRight.nId && tLeft.nSeed == tRight.nSeed && tLeft.nClassId == tRight.nClassId;
 }
 
-static D2ArmoryItemRefStrc& PLRARMORY_GetLocRefMutable(D2ArmorySlotStrc* pSlot, int32_t nLoc)
+// The reference at location nLoc of page nSlot: player loadout nSlot's, or mercenary loadout nSlot's (ARMORY_LOC_COUNT).
+static D2ArmoryItemRefStrc& PLRARMORY_GetLocRefMutable(D2ArmoryStrc* pArmory, int32_t nSlot, int32_t nLoc)
 {
-    return nLoc < ARMORY_PLAYER_LOCS ? pSlot->tPlayerItems[nLoc] : pSlot->tMercItems[nLoc - ARMORY_PLAYER_LOCS];
+    return PLRARMORY_IsMercLoc(nLoc) ? pArmory->tMercSlots[nSlot].tMercItems[nLoc - ARMORY_PLAYER_LOCS] : pArmory->tSlots[nSlot].tPlayerItems[nLoc];
+}
+
+static const D2ArmoryItemRefStrc& PLRARMORY_GetLocRef(const D2ArmoryStrc* pArmory, int32_t nSlot, int32_t nLoc)
+{
+    return PLRARMORY_GetLocRefMutable((D2ArmoryStrc*)pArmory, nSlot, nLoc);
+}
+
+// Whether the loadout that location nLoc of page nSlot belongs to is used.
+static bool PLRARMORY_IsLocSlotUsed(const D2ArmoryStrc* pArmory, int32_t nSlot, int32_t nLoc)
+{
+    return PLRARMORY_IsMercLoc(nLoc) ? pArmory->tMercSlots[nSlot].bUsed != 0 : pArmory->tSlots[nSlot].bUsed != 0;
+}
+
+// The first and the end location of a page that belong to the player loadout (bMerc 0) or the mercenary loadout.
+static int32_t PLRARMORY_FirstLoc(int32_t bMerc)
+{
+    return bMerc ? ARMORY_PLAYER_LOCS : 0;
+}
+
+static int32_t PLRARMORY_EndLoc(int32_t bMerc)
+{
+    return bMerc ? ARMORY_LOC_COUNT : ARMORY_PLAYER_LOCS;
 }
 
 // The doll that holds the item, if any.
@@ -910,7 +995,7 @@ static bool PLRARMORY_FindHeld(const D2ArmoryStrc* pArmory, const D2ArmoryItemRe
     {
         for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
         {
-            if (!pArmory->tHeld[nSlot][nLoc].empty() && PLRARMORY_SameRef(PLRARMORY_GetLocRefMutable((D2ArmorySlotStrc*)&pArmory->tSlots[nSlot], nLoc), tRef))
+            if (!pArmory->tHeld[nSlot][nLoc].empty() && PLRARMORY_SameRef(PLRARMORY_GetLocRef(pArmory, nSlot, nLoc), tRef))
             {
                 *pSlot = nSlot;
                 *pLoc = nLoc;
@@ -1007,7 +1092,7 @@ static bool PLRARMORY_HoldCursorItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2A
 {
     D2UnitStrc* pItem = INVENTORY_GetCursorItem(pPlayer->pInventory);
     D2ArmoryHeldItem& tHeld = pArmory->tHeld[nSlot][nLoc];
-    if (!pItem || !tHeld.empty() || ITEMS_IsQuestItem(pItem) || !PLRARMORY_IsItem(pItem, PLRARMORY_GetLocRefMutable(&pArmory->tSlots[nSlot], nLoc)))
+    if (!pItem || !tHeld.empty() || ITEMS_IsQuestItem(pItem) || !PLRARMORY_IsItem(pItem, PLRARMORY_GetLocRef(pArmory, nSlot, nLoc)))
     {
         return false;
     }
@@ -1079,23 +1164,46 @@ static D2UnitStrc* PLRARMORY_GetWornItem(D2UnitStrc* pPlayer, D2UnitStrc* pMerc,
     return pItem;
 }
 
-// Write what is worn into the active loadout: its items only, its plan stays. The mercenary's locations follow only while
-// a mercenary is alive (pMerc). A location where nothing is worn keeps the item its doll holds (it was never worn). An
-// item the doll holds where something else is now worn no longer belongs to the loadout: it goes to the stash, else the
-// inventory. When there is no room, ARMORY_RESULT_NO_ROOM and the references are unchanged.
-static D2ArmoryResult PLRARMORY_FollowWorn(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory)
+// The active mercenary loadout, when the living mercenary pMerc is of its type: only then does it follow what is worn.
+static int32_t PLRARMORY_GetActiveMercSlot(const D2ArmoryStrc* pArmory, D2UnitStrc* pMerc)
 {
-    const int32_t nSlot = pArmory->nActiveSlot;
+    const int32_t nSlot = pArmory->nActiveMercSlot;
+    if (!pMerc || nSlot >= ARMORY_SLOT_COUNT || !pArmory->tMercSlots[nSlot].bUsed || pArmory->tMercSlots[nSlot].nMercClass != pMerc->dwClassId)
+    {
+        return ARMORY_NO_ACTIVE_SLOT;
+    }
+
+    return nSlot;
+}
+
+// The active loadout of a kind that follows what is worn now: the player loadout, or the mercenary loadout (see above).
+static int32_t PLRARMORY_GetFollowingSlot(const D2ArmoryStrc* pArmory, D2UnitStrc* pMerc, int32_t bMerc)
+{
+    if (bMerc)
+    {
+        return PLRARMORY_GetActiveMercSlot(pArmory, pMerc);
+    }
+
+    return pArmory->nActiveSlot < ARMORY_SLOT_COUNT ? pArmory->nActiveSlot : ARMORY_NO_ACTIVE_SLOT;
+}
+
+// Write what is worn into the active loadout of a kind (bMerc): its items only, its plan stays. A mercenary loadout
+// follows only the living mercenary of its type. A location where nothing is worn keeps the item its doll holds (it was
+// never worn). An item the doll holds where something else is now worn no longer belongs to the loadout: it goes to the
+// stash, else the inventory. When there is no room, ARMORY_RESULT_NO_ROOM and the references are unchanged.
+static D2ArmoryResult PLRARMORY_FollowWorn(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, int32_t bMerc)
+{
+    const int32_t nSlot = PLRARMORY_GetFollowingSlot(pArmory, pMerc, bMerc);
     if (nSlot >= ARMORY_SLOT_COUNT)
     {
         return ARMORY_RESULT_OK;
     }
 
-    D2ArmorySlotStrc* pSlot = &pArmory->tSlots[nSlot];
-    const int32_t nLocCount = pMerc ? ARMORY_LOC_COUNT : ARMORY_PLAYER_LOCS;
+    const int32_t nFirstLoc = PLRARMORY_FirstLoc(bMerc);
+    const int32_t nLocCount = PLRARMORY_EndLoc(bMerc);
 
     D2ArmoryItemRefStrc tWorn[ARMORY_LOC_COUNT] = {};
-    for (int32_t nLoc = 0; nLoc < nLocCount; ++nLoc)
+    for (int32_t nLoc = nFirstLoc; nLoc < nLocCount; ++nLoc)
     {
         D2UnitStrc* pItem = PLRARMORY_GetWornItem(pPlayer, pMerc, nLoc);
         if (pItem)
@@ -1109,9 +1217,9 @@ static D2ArmoryResult PLRARMORY_FollowWorn(D2GameStrc* pGame, D2UnitStrc* pPlaye
     }
 
     // First what the doll gives back, so a full stash changes nothing.
-    for (int32_t nLoc = 0; nLoc < nLocCount; ++nLoc)
+    for (int32_t nLoc = nFirstLoc; nLoc < nLocCount; ++nLoc)
     {
-        if (!tWorn[nLoc].nId || pArmory->tHeld[nSlot][nLoc].empty() || PLRARMORY_SameRef(PLRARMORY_GetLocRefMutable(pSlot, nLoc), tWorn[nLoc]))
+        if (!tWorn[nLoc].nId || pArmory->tHeld[nSlot][nLoc].empty() || PLRARMORY_SameRef(PLRARMORY_GetLocRef(pArmory, nSlot, nLoc), tWorn[nLoc]))
         {
             continue;
         }
@@ -1128,11 +1236,11 @@ static D2ArmoryResult PLRARMORY_FollowWorn(D2GameStrc* pGame, D2UnitStrc* pPlaye
         }
     }
 
-    for (int32_t nLoc = 0; nLoc < nLocCount; ++nLoc)
+    for (int32_t nLoc = nFirstLoc; nLoc < nLocCount; ++nLoc)
     {
         if (tWorn[nLoc].nId || pArmory->tHeld[nSlot][nLoc].empty())
         {
-            PLRARMORY_GetLocRefMutable(pSlot, nLoc) = tWorn[nLoc];
+            PLRARMORY_GetLocRefMutable(pArmory, nSlot, nLoc) = tWorn[nLoc];
         }
     }
 
@@ -1244,15 +1352,15 @@ static void PLRARMORY_StripPlayerLocs(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2
     }
 }
 
-static void PLRARMORY_StripMercLocs(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, const D2ArmorySlotStrc* pTarget, uint8_t* pStatus)
+static void PLRARMORY_StripMercLocs(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, const D2ArmoryMercSlotStrc* pTarget, uint8_t* pStatus)
 {
-    const int32_t nActive = pArmory->nActiveSlot;
+    const int32_t nActive = PLRARMORY_GetActiveMercSlot(pArmory, pMerc);
     for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
     {
         const D2ArmoryItemRefStrc& tTarget = pTarget->tMercItems[i];
         const uint8_t nBodyLoc = gnArmoryMercBodyLocs[i];
         D2UnitStrc* pItem = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, nBodyLoc);
-        if (tTarget.nId == ARMORY_MERC_NOT_SAVED || !pItem || PLRARMORY_IsItem(pItem, tTarget)
+        if (!pItem || PLRARMORY_IsItem(pItem, tTarget)
             || (nBodyLoc == BODYLOC_LARM && pItem == INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, BODYLOC_RARM)))
         {
             continue;
@@ -1361,7 +1469,7 @@ static void PLRARMORY_DressPlayerLocs(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2
 // forced: what it cannot wear is held by the slot's doll on the last pass (ARMORY_LOC_KEPT).
 static void PLRARMORY_DressMercLoc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, int32_t nSlot, const D2ArmoryItemRefStrc& tTarget, int32_t nIndex, int32_t bForce, uint8_t* pStatus)
 {
-    if (!tTarget.nId || tTarget.nId == ARMORY_MERC_NOT_SAVED || (bForce ? *pStatus != ARMORY_LOC_REQUIREMENTS : *pStatus != ARMORY_LOC_OK))
+    if (!tTarget.nId || (bForce ? *pStatus != ARMORY_LOC_REQUIREMENTS : *pStatus != ARMORY_LOC_OK))
     {
         return;
     }
@@ -1425,9 +1533,9 @@ static void PLRARMORY_DressMercLoc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2Uni
     *pStatus = ARMORY_LOC_KEPT;
 }
 
-// One dressing pass over every location of the slot: the first set and the other locations, the switch set (swapped into
-// the hands), the mercenary.
-static void PLRARMORY_DressPass(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, int32_t nSlot, const D2ArmorySlotStrc* pTarget, int32_t bForce, uint8_t* pStatus)
+// One dressing pass over every location of a player loadout: the first set and the other locations, then the switch set
+// (swapped into the hands).
+static void PLRARMORY_DressPlayerPass(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2ArmoryStrc* pArmory, int32_t nSlot, const D2ArmorySlotStrc* pTarget, int32_t bForce, uint8_t* pStatus)
 {
     int32_t nItemStatus = 0;
     PLRARMORY_DressPlayerLocs(pGame, pPlayer, pArmory, nSlot, pTarget, BODYLOC_HEAD, BODYLOC_GLOVES, BODYLOC_HEAD - 1, bForce, pStatus);
@@ -1436,20 +1544,21 @@ static void PLRARMORY_DressPass(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitSt
         PLRARMORY_DressPlayerLocs(pGame, pPlayer, pArmory, nSlot, pTarget, BODYLOC_RARM, BODYLOC_LARM, BODYLOC_SWRARM - 1, bForce, pStatus);
         ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
     }
+}
 
-    if (pMerc)
+// One dressing pass over the four locations of a mercenary loadout.
+static void PLRARMORY_DressMercPass(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, int32_t nSlot, const D2ArmoryMercSlotStrc* pTarget, int32_t bForce, uint8_t* pStatus)
+{
+    for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
     {
-        for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
-        {
-            PLRARMORY_DressMercLoc(pGame, pPlayer, pMerc, pArmory, nSlot, pTarget->tMercItems[i], i, bForce, &pStatus[ARMORY_PLAYER_LOCS + i]);
-        }
+        PLRARMORY_DressMercLoc(pGame, pPlayer, pMerc, pArmory, nSlot, pTarget->tMercItems[i], i, bForce, &pStatus[ARMORY_PLAYER_LOCS + i]);
     }
 }
 
-static int32_t PLRARMORY_CountStatus(const uint8_t* pStatus, uint8_t nStatus)
+static int32_t PLRARMORY_CountStatus(const uint8_t* pStatus, uint8_t nStatus, int32_t bMerc)
 {
     int32_t nCount = 0;
-    for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+    for (int32_t nLoc = PLRARMORY_FirstLoc(bMerc); nLoc < PLRARMORY_EndLoc(bMerc); ++nLoc)
     {
         nCount += pStatus[nLoc] == nStatus;
     }
@@ -1457,19 +1566,15 @@ static int32_t PLRARMORY_CountStatus(const uint8_t* pStatus, uint8_t nStatus)
     return nCount;
 }
 
-// Whether something worn would have to come off for the slot, and the active loadout cannot take it (none is active).
-static bool PLRARMORY_NeedsActiveDoll(D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pTarget)
+// Whether something worn would have to come off for a loadout of a kind (its references at page locations nFirst..),
+// where no active loadout of that kind can take it.
+static bool PLRARMORY_NeedsActiveDoll(D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmoryItemRefStrc* pTargets, int32_t bMerc)
 {
-    for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+    const int32_t nFirstLoc = PLRARMORY_FirstLoc(bMerc);
+    for (int32_t nLoc = nFirstLoc; nLoc < PLRARMORY_EndLoc(bMerc); ++nLoc)
     {
-        const D2ArmoryItemRefStrc& tTarget = PLRARMORY_GetLocRefMutable((D2ArmorySlotStrc*)pTarget, nLoc);
-        if (nLoc >= ARMORY_PLAYER_LOCS && tTarget.nId == ARMORY_MERC_NOT_SAVED)
-        {
-            continue;
-        }
-
         D2UnitStrc* pItem = PLRARMORY_GetWornItem(pPlayer, pMerc, nLoc);
-        if (pItem && !PLRARMORY_IsItem(pItem, tTarget))
+        if (pItem && !PLRARMORY_IsItem(pItem, pTargets[nLoc - nFirstLoc]))
         {
             return true;
         }
@@ -1530,8 +1635,7 @@ D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPla
         return ARMORY_RESULT_BUSY;
     }
 
-    D2UnitStrc* pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
-    const D2ArmoryResult nResult = PLRARMORY_FollowWorn(pGame, pPlayer, pMerc, pArmory);
+    const D2ArmoryResult nResult = PLRARMORY_FollowWorn(pGame, pPlayer, nullptr, pArmory, 0);
     if (nResult != ARMORY_RESULT_OK)
     {
         return nResult;
@@ -1543,23 +1647,18 @@ D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPla
         return ARMORY_RESULT_BAD_SLOT;
     }
 
-    PLRARMORY_CopyName(&tSlot, nSlot, szName);
+    PLRARMORY_CopyName(tSlot.szName, nSlot, 0, szName);
     if (nSlot != pArmory->nActiveSlot)
     {
-        // A new loadout: what is worn (shared with the loadout active until now, which keeps referring to it).
-        for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+        // A new loadout: what is worn (shared with the loadout active until now, which keeps referring to it), loading with
+        // it the mercenary loadout active now, if any.
+        for (int32_t nLoc = 0; nLoc < ARMORY_PLAYER_LOCS; ++nLoc)
         {
-            D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRefMutable(&tSlot, nLoc);
-            if (nLoc >= ARMORY_PLAYER_LOCS && !pMerc)
-            {
-                tRef = {};
-                tRef.nId = ARMORY_MERC_NOT_SAVED;
-                continue;
-            }
-
-            D2UnitStrc* pItem = PLRARMORY_GetWornItem(pPlayer, pMerc, nLoc);
-            tRef = pItem ? PLRARMORY_RememberItem(pArmory, pPlayer, pItem) : D2ArmoryItemRefStrc{};
+            D2UnitStrc* pItem = PLRARMORY_GetWornItem(pPlayer, nullptr, nLoc);
+            tSlot.tPlayerItems[nLoc] = pItem ? PLRARMORY_RememberItem(pArmory, pPlayer, pItem) : D2ArmoryItemRefStrc{};
         }
+
+        tSlot.nMercSlot = pArmory->nActiveMercSlot < ARMORY_SLOT_COUNT ? pArmory->nActiveMercSlot : ARMORY_NO_SLOT;
     }
 
     tSlot.bUsed = 1;
@@ -1568,7 +1667,63 @@ D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     return ARMORY_RESULT_OK;
 }
 
-D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot)
+D2ArmoryResult __fastcall PLRARMORY_SaveMercSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, const char* szName)
+{
+    D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 1);
+    if (!pArmory || nSlot < 0 || nSlot >= ARMORY_SLOT_COUNT || pPlayer->dwUnitType != UNIT_PLAYER)
+    {
+        return ARMORY_RESULT_BAD_SLOT;
+    }
+
+    if (!pArmory->tUnreadableSection.empty() || !PLRARMORY_HasItemIdStat())
+    {
+        return ARMORY_RESULT_UNAVAILABLE;
+    }
+
+    D2UnitStrc* pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
+    if (!pMerc)
+    {
+        return ARMORY_RESULT_NO_MERC;
+    }
+
+    // Into an empty slot or the active one, as the player's. The active one is the one following this mercenary.
+    D2ArmoryMercSlotStrc* pMercSlot = &pArmory->tMercSlots[nSlot];
+    const int32_t nActive = PLRARMORY_GetActiveMercSlot(pArmory, pMerc);
+    if (pMercSlot->bUsed && nSlot != nActive)
+    {
+        return pMercSlot->nMercClass != pMerc->dwClassId ? ARMORY_RESULT_WRONG_MERC : ARMORY_RESULT_SLOT_IN_USE;
+    }
+
+    if (!PLRARMORY_CanMoveItems(pGame, pPlayer))
+    {
+        return ARMORY_RESULT_BUSY;
+    }
+
+    const D2ArmoryResult nResult = PLRARMORY_FollowWorn(pGame, pPlayer, pMerc, pArmory, 1);
+    if (nResult != ARMORY_RESULT_OK)
+    {
+        return nResult;
+    }
+
+    D2ArmoryMercSlotStrc tMercSlot = *pMercSlot;
+    PLRARMORY_CopyName(tMercSlot.szName, nSlot, 1, szName);
+    if (nSlot != nActive)
+    {
+        for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
+        {
+            D2UnitStrc* pItem = PLRARMORY_GetWornItem(pPlayer, pMerc, ARMORY_PLAYER_LOCS + i);
+            tMercSlot.tMercItems[i] = pItem ? PLRARMORY_RememberItem(pArmory, pPlayer, pItem) : D2ArmoryItemRefStrc{};
+        }
+    }
+
+    tMercSlot.nMercClass = (uint16_t)pMerc->dwClassId;
+    tMercSlot.bUsed = 1;
+    *pMercSlot = tMercSlot;
+    pArmory->nActiveMercSlot = (uint8_t)nSlot;
+    return ARMORY_RESULT_OK;
+}
+
+D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, int32_t bMerc)
 {
     D2ArmorySlotStrc* pSlot = PLRARMORY_GetSlot(pPlayer, nSlot, 0);
     D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 0);
@@ -1595,10 +1750,12 @@ D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPl
     // What the doll holds goes to the stash, else the inventory. When something does not fit, what went is taken back.
     // A held item that cannot be built again (the cursor is empty, so that is the only reason) is set aside, kept in the
     // save, so that it does not keep the loadout from being emptied.
+    const int32_t nFirstLoc = PLRARMORY_FirstLoc(bMerc);
+    const int32_t nEndLoc = PLRARMORY_EndLoc(bMerc);
     D2UnitStrc* pGivenBack[ARMORY_LOC_COUNT] = {};
     bool bDamaged[ARMORY_LOC_COUNT] = {};
     bool bAnyDamaged = false;
-    for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+    for (int32_t nLoc = nFirstLoc; nLoc < nEndLoc; ++nLoc)
     {
         if (pArmory->tHeld[nSlot][nLoc].empty())
         {
@@ -1624,7 +1781,7 @@ D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPl
             PLRARMORY_HoldCursorItem(pGame, pPlayer, pArmory, nSlot, nLoc);
         }
 
-        for (int32_t nBack = 0; nBack < nLoc; ++nBack)
+        for (int32_t nBack = nFirstLoc; nBack < nLoc; ++nBack)
         {
             if (pGivenBack[nBack] && PLRARMORY_TakeStoredItemToCursor(pGame, pPlayer, pGivenBack[nBack]))
             {
@@ -1635,7 +1792,7 @@ D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPl
         return ARMORY_RESULT_NO_ROOM;
     }
 
-    for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+    for (int32_t nLoc = nFirstLoc; nLoc < nEndLoc; ++nLoc)
     {
         if (bDamaged[nLoc])
         {
@@ -1644,10 +1801,30 @@ D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2GameStrc* pGame, D2UnitStrc* pPl
         }
     }
 
-    PLRARMORY_ResetSlot(pSlot);
-    if (pArmory->nActiveSlot == nSlot)
+    if (bMerc)
     {
-        pArmory->nActiveSlot = ARMORY_NO_ACTIVE_SLOT;
+        PLRARMORY_ResetSlot(&pArmory->tMercSlots[nSlot]);
+        if (pArmory->nActiveMercSlot == nSlot)
+        {
+            pArmory->nActiveMercSlot = ARMORY_NO_ACTIVE_SLOT;
+        }
+
+        // The player loadouts that loaded it with them no longer do.
+        for (D2ArmorySlotStrc& tSlot : pArmory->tSlots)
+        {
+            if (tSlot.nMercSlot == nSlot)
+            {
+                tSlot.nMercSlot = ARMORY_NO_SLOT;
+            }
+        }
+    }
+    else
+    {
+        PLRARMORY_ResetSlot(pSlot);
+        if (pArmory->nActiveSlot == nSlot)
+        {
+            pArmory->nActiveSlot = ARMORY_NO_ACTIVE_SLOT;
+        }
     }
 
     return bAnyDamaged ? ARMORY_RESULT_CLEARED_DAMAGED : ARMORY_RESULT_OK;
@@ -1678,7 +1855,7 @@ static D2ArmoryResult PLRARMORY_CanEditDoll(D2GameStrc* pGame, D2UnitStrc* pPlay
         return ARMORY_RESULT_NOT_AT_OBJECT;
     }
 
-    if (nSlot == pArmory->nActiveSlot)
+    if (PLRARMORY_IsMercLoc(nLoc) ? nSlot == pArmory->nActiveMercSlot : nSlot == pArmory->nActiveSlot)
     {
         return ARMORY_RESULT_ACTIVE_SLOT;
     }
@@ -1691,10 +1868,14 @@ static D2ArmoryResult PLRARMORY_CanEditDoll(D2GameStrc* pGame, D2UnitStrc* pPlay
     return ARMORY_RESULT_OK;
 }
 
-// What the mercenary types may wear, for the mercenary's locations: armor and helms for all, the weapons of the hired
-// class. The doll does not know which mercenary will wear it, so any class's weapon goes.
-static bool PLRARMORY_FitsMercLoc(D2UnitStrc* pItem, uint8_t nBodyLoc)
+// What a mercenary of the loadout's type may wear at a location (the slot type and its class, not the requirements).
+static bool PLRARMORY_FitsMercLoc(D2UnitStrc* pItem, uint8_t nBodyLoc, int32_t nMercClass)
 {
+    if (!ITEMS_CanBeEquipped(pItem) || !ITEMS_CheckBodyLocation(pItem, nBodyLoc) || !PLRARMORY_MercClassTakes(nMercClass, pItem))
+    {
+        return false;
+    }
+
     switch (nBodyLoc)
     {
     case BODYLOC_HEAD:
@@ -1702,8 +1883,7 @@ static bool PLRARMORY_FitsMercLoc(D2UnitStrc* pItem, uint8_t nBodyLoc)
     case BODYLOC_TORSO:
         return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_ARMOR);
     case BODYLOC_RARM:
-        return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_BOW) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SPEAR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_POLEARM)
-            || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_AXE);
+        return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_WEAPON);
     case BODYLOC_LARM:
         return ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SHIELD);
     default:
@@ -1725,12 +1905,13 @@ static bool PLRARMORY_IsQuiverClass(int32_t nClassId)
     return pItemsTxtRecord && (pItemsTxtRecord->wType[0] == ITEMTYPE_BOW_QUIVER || pItemsTxtRecord->wType[0] == ITEMTYPE_CROSSBOW_QUIVER);
 }
 
-// Whether the item may go into doll location nLoc of the slot: the slot type, and the other hand of the same set.
-static bool PLRARMORY_FitsDollLoc(D2UnitStrc* pPlayer, const D2ArmorySlotStrc* pSlot, D2UnitStrc* pItem, int32_t nLoc)
+// Whether the item may go into doll location nLoc of page nSlot: the slot type, and the other hand of the same set; for a
+// mercenary loadout, what its type may wear (nMercClass).
+static bool PLRARMORY_FitsDollLoc(D2UnitStrc* pPlayer, const D2ArmorySlotStrc* pSlot, int32_t nMercClass, D2UnitStrc* pItem, int32_t nLoc)
 {
-    if (nLoc >= ARMORY_PLAYER_LOCS)
+    if (PLRARMORY_IsMercLoc(nLoc))
     {
-        return !ITEMS_IsQuestItem(pItem) && PLRARMORY_FitsMercLoc(pItem, gnArmoryMercBodyLocs[nLoc - ARMORY_PLAYER_LOCS]);
+        return !ITEMS_IsQuestItem(pItem) && PLRARMORY_FitsMercLoc(pItem, gnArmoryMercBodyLocs[nLoc - ARMORY_PLAYER_LOCS], nMercClass);
     }
 
     const uint8_t nBodyLoc = (uint8_t)(BODYLOC_HEAD + nLoc);
@@ -1784,13 +1965,37 @@ D2ArmoryResult __fastcall PLRARMORY_DollPut(D2GameStrc* pGame, D2UnitStrc* pPlay
 
     D2UnitStrc* pItem = INVENTORY_GetCursorItem(pPlayer->pInventory);
     D2ArmorySlotStrc* pSlot = &pArmory->tSlots[nSlot];
-    if (!pItem || !PLRARMORY_FitsDollLoc(pPlayer, pSlot, pItem, nLoc))
+    D2ArmoryMercSlotStrc* pMercSlot = &pArmory->tMercSlots[nSlot];
+    const bool bMerc = PLRARMORY_IsMercLoc(nLoc);
+
+    // An empty mercenary loadout takes the type of the living mercenary.
+    int32_t nMercClass = pMercSlot->nMercClass;
+    if (bMerc && !pMercSlot->bUsed)
+    {
+        D2UnitStrc* pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
+        if (!pMerc)
+        {
+            return ARMORY_RESULT_NO_MERC;
+        }
+
+        nMercClass = pMerc->dwClassId;
+    }
+
+    if (!pItem || !PLRARMORY_FitsDollLoc(pPlayer, pSlot, nMercClass, pItem, nLoc))
     {
         return ARMORY_RESULT_WRONG_LOCATION;
     }
 
-    // An empty slot starts as a loadout with the character's current plan and no items.
-    if (!pSlot->bUsed)
+    // An empty slot starts as a loadout with no items: a player loadout with the character's current plan, a mercenary
+    // loadout for the living mercenary's type.
+    if (bMerc && !pMercSlot->bUsed)
+    {
+        PLRARMORY_ResetSlot(pMercSlot);
+        PLRARMORY_CopyName(pMercSlot->szName, nSlot, 1, nullptr);
+        pMercSlot->nMercClass = (uint16_t)nMercClass;
+        pMercSlot->bUsed = 1;
+    }
+    else if (!bMerc && !pSlot->bUsed)
     {
         D2ArmorySlotStrc tSlot = {};
         PLRARMORY_ResetSlot(&tSlot);
@@ -1799,12 +2004,7 @@ D2ArmoryResult __fastcall PLRARMORY_DollPut(D2GameStrc* pGame, D2UnitStrc* pPlay
             return ARMORY_RESULT_BAD_SLOT;
         }
 
-        PLRARMORY_CopyName(&tSlot, nSlot, nullptr);
-        for (D2ArmoryItemRefStrc& tRef : tSlot.tMercItems)
-        {
-            tRef.nId = ARMORY_MERC_NOT_SAVED;
-        }
-
+        PLRARMORY_CopyName(tSlot.szName, nSlot, 0, nullptr);
         tSlot.bUsed = 1;
         *pSlot = tSlot;
     }
@@ -1821,7 +2021,7 @@ D2ArmoryResult __fastcall PLRARMORY_DollPut(D2GameStrc* pGame, D2UnitStrc* pPlay
         }
     }
 
-    D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRefMutable(pSlot, nLoc);
+    D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRefMutable(pArmory, nSlot, nLoc);
     const D2ArmoryItemRefStrc tPreviousRef = tRef;
     const D2ArmoryHeldItem tPreviousHeld = tHeld;
     tRef = PLRARMORY_RememberItem(pArmory, pPlayer, pItem);
@@ -1845,9 +2045,9 @@ D2ArmoryResult __fastcall PLRARMORY_DollPut(D2GameStrc* pGame, D2UnitStrc* pPlay
     }
 
     // One item, one location of the loadout.
-    for (int32_t nOtherLoc = 0; nOtherLoc < ARMORY_LOC_COUNT; ++nOtherLoc)
+    for (int32_t nOtherLoc = PLRARMORY_FirstLoc(bMerc); nOtherLoc < PLRARMORY_EndLoc(bMerc); ++nOtherLoc)
     {
-        D2ArmoryItemRefStrc& tOtherRef = PLRARMORY_GetLocRefMutable(pSlot, nOtherLoc);
+        D2ArmoryItemRefStrc& tOtherRef = PLRARMORY_GetLocRefMutable(pArmory, nSlot, nOtherLoc);
         if (nOtherLoc != nLoc && pArmory->tHeld[nSlot][nOtherLoc].empty() && PLRARMORY_SameRef(tOtherRef, tRef))
         {
             tOtherRef = {};
@@ -1888,7 +2088,7 @@ D2ArmoryResult __fastcall PLRARMORY_DollTake(D2GameStrc* pGame, D2UnitStrc* pPla
     }
 
     // Taken off the doll: the loadout no longer has an item there.
-    PLRARMORY_GetLocRefMutable(&pArmory->tSlots[nSlot], nLoc) = {};
+    PLRARMORY_GetLocRefMutable(pArmory, nSlot, nLoc) = {};
     return ARMORY_RESULT_OK;
 }
 
@@ -2070,6 +2270,90 @@ static void PLRARMORY_RemoveSummons(D2GameStrc* pGame, D2UnitStrc* pPlayer)
     PLAYERPETS_UpdatePetLimits(pGame, pPlayer);
 }
 
+// Whether mercenary loadout nSlot can be loaded onto pMerc now: ARMORY_RESULT_OK, or why not. What the active mercenary
+// loadout follows is written into it (FollowWorn).
+static D2ArmoryResult PLRARMORY_PrepareMercLoad(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, int32_t nSlot)
+{
+    const D2ArmoryMercSlotStrc* pMercSlot = &pArmory->tMercSlots[nSlot];
+    if (!pMerc)
+    {
+        return ARMORY_RESULT_NO_MERC;
+    }
+
+    if (pMercSlot->nMercClass != pMerc->dwClassId)
+    {
+        return ARMORY_RESULT_WRONG_MERC;
+    }
+
+    // The active mercenary loadout takes what the mercenary wears now. Without one, nothing worn may have to come off.
+    if (PLRARMORY_GetActiveMercSlot(pArmory, pMerc) >= ARMORY_SLOT_COUNT && PLRARMORY_NeedsActiveDoll(pPlayer, pMerc, pMercSlot->tMercItems, 1))
+    {
+        return ARMORY_RESULT_NO_ACTIVE_SLOT;
+    }
+
+    return PLRARMORY_FollowWorn(pGame, pPlayer, pMerc, pArmory, 1);
+}
+
+// Strip and dress the mercenary as mercenary loadout nSlot says (PLRARMORY_PrepareMercLoad said yes). pStatus: the page's 16.
+static void PLRARMORY_LoadMercItems(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, D2ArmoryStrc* pArmory, int32_t nSlot, uint8_t* pStatus)
+{
+    // The references are read from a copy: the dolls change below, the slot's references do not.
+    const D2ArmoryMercSlotStrc tMercSlot = pArmory->tMercSlots[nSlot];
+    PLRARMORY_StripMercLocs(pGame, pPlayer, pMerc, pArmory, &tMercSlot, pStatus);
+
+    int32_t nFailed = INT32_MAX;
+    for (;;)
+    {
+        PLRARMORY_DressMercPass(pGame, pPlayer, pMerc, pArmory, nSlot, &tMercSlot, 0, pStatus);
+        const int32_t nNowFailed = PLRARMORY_CountStatus(pStatus, ARMORY_LOC_REQUIREMENTS, 1);
+        if (!nNowFailed || nNowFailed >= nFailed)
+        {
+            break;
+        }
+
+        nFailed = nNowFailed;
+        for (int32_t nLoc = ARMORY_PLAYER_LOCS; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+        {
+            if (pStatus[nLoc] == ARMORY_LOC_REQUIREMENTS)
+            {
+                pStatus[nLoc] = ARMORY_LOC_OK;
+            }
+        }
+    }
+
+    PLRARMORY_DressMercPass(pGame, pPlayer, pMerc, pArmory, nSlot, &tMercSlot, 1, pStatus);
+    pArmory->nActiveMercSlot = (uint8_t)nSlot;
+}
+
+// The report's locations and result from the page's 16 statuses.
+static void PLRARMORY_FinishReport(D2ArmoryLoadReportStrc* pReport, const uint8_t* pStatus)
+{
+    memcpy(pReport->nPlayerLocs, pStatus, ARMORY_PLAYER_LOCS);
+    memcpy(pReport->nMercLocs, &pStatus[ARMORY_PLAYER_LOCS], ARMORY_MERC_LOCS);
+    pReport->nResult = ARMORY_RESULT_OK;
+    if (pReport->nUnspentStatPoints || pReport->nUnspentSkillPoints)
+    {
+        pReport->nResult = ARMORY_RESULT_PARTIAL;
+    }
+
+    for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+    {
+        if (pStatus[nLoc] != ARMORY_LOC_OK)
+        {
+            pReport->nResult = ARMORY_RESULT_PARTIAL;
+        }
+    }
+}
+
+static void PLRARMORY_StartLoadCooldown(D2ArmoryStrc* pArmory)
+{
+    pArmory->dwLastLoadTick = GetTickCount();
+    if (!pArmory->dwLastLoadTick)
+    {
+        pArmory->dwLastLoadTick = 1;
+    }
+}
+
 D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport)
 {
     *pReport = {};
@@ -2108,26 +2392,20 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
         return pReport->nResult;
     }
 
-    D2UnitStrc* pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
-
     // The active loadout takes what is worn now. Without one, nothing worn may have to come off.
-    if (pArmory->nActiveSlot >= ARMORY_SLOT_COUNT && PLRARMORY_NeedsActiveDoll(pPlayer, pMerc, pSlot))
+    if (pArmory->nActiveSlot >= ARMORY_SLOT_COUNT && PLRARMORY_NeedsActiveDoll(pPlayer, nullptr, pSlot->tPlayerItems, 0))
     {
         pReport->nResult = ARMORY_RESULT_NO_ACTIVE_SLOT;
         return pReport->nResult;
     }
 
-    pReport->nResult = PLRARMORY_FollowWorn(pGame, pPlayer, pMerc, pArmory);
+    pReport->nResult = PLRARMORY_FollowWorn(pGame, pPlayer, nullptr, pArmory, 0);
     if (pReport->nResult != ARMORY_RESULT_OK)
     {
         return pReport->nResult;
     }
 
-    pArmory->dwLastLoadTick = GetTickCount();
-    if (!pArmory->dwLastLoadTick)
-    {
-        pArmory->dwLastLoadTick = 1;
-    }
+    PLRARMORY_StartLoadCooldown(pArmory);
 
     // The references are read from a copy: the dolls change below, the slot's references do not.
     const D2ArmorySlotStrc tSlot = *pSlot;
@@ -2152,70 +2430,107 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
         ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
     }
 
-    if (pMerc)
-    {
-        PLRARMORY_StripMercLocs(pGame, pPlayer, pMerc, pArmory, &tSlot, nStatus);
-    }
-
     // 3. Dress, in passes while a pass helps (an item's bonus can meet another's requirements), then forced.
     int32_t nFailed = INT32_MAX;
     for (;;)
     {
-        PLRARMORY_DressPass(pGame, pPlayer, pMerc, pArmory, nSlot, &tSlot, 0, nStatus);
-        const int32_t nNowFailed = PLRARMORY_CountStatus(nStatus, ARMORY_LOC_REQUIREMENTS);
+        PLRARMORY_DressPlayerPass(pGame, pPlayer, pArmory, nSlot, &tSlot, 0, nStatus);
+        const int32_t nNowFailed = PLRARMORY_CountStatus(nStatus, ARMORY_LOC_REQUIREMENTS, 0);
         if (!nNowFailed || nNowFailed >= nFailed)
         {
             break;
         }
 
         nFailed = nNowFailed;
-        for (uint8_t& nLocStatus : nStatus)
+        for (int32_t nLoc = 0; nLoc < ARMORY_PLAYER_LOCS; ++nLoc)
         {
-            if (nLocStatus == ARMORY_LOC_REQUIREMENTS)
+            if (nStatus[nLoc] == ARMORY_LOC_REQUIREMENTS)
             {
-                nLocStatus = ARMORY_LOC_OK;
+                nStatus[nLoc] = ARMORY_LOC_OK;
             }
         }
     }
 
-    PLRARMORY_DressPass(pGame, pPlayer, pMerc, pArmory, nSlot, &tSlot, 1, nStatus);
-
-    if (!pMerc)
-    {
-        for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
-        {
-            if (tSlot.tMercItems[i].nId != 0 && tSlot.tMercItems[i].nId != ARMORY_MERC_NOT_SAVED)
-            {
-                nStatus[ARMORY_PLAYER_LOCS + i] = ARMORY_LOC_NO_MERC;
-            }
-        }
-    }
-
+    PLRARMORY_DressPlayerPass(pGame, pPlayer, pArmory, nSlot, &tSlot, 1, nStatus);
     pArmory->nActiveSlot = (uint8_t)nSlot;
 
-    // 4. Skills to select and hotkeys, now that the skills and the weapons are what the loadout says.
+    // 4. The linked mercenary loadout, when the mercenary is alive and of its type. Otherwise the mercenary is left as it
+    // is, and its four locations say why.
+    if (tSlot.nMercSlot < ARMORY_SLOT_COUNT && pArmory->tMercSlots[tSlot.nMercSlot].bUsed)
+    {
+        D2UnitStrc* pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
+        uint8_t nSkipped = ARMORY_LOC_OK;
+        switch (PLRARMORY_PrepareMercLoad(pGame, pPlayer, pMerc, pArmory, tSlot.nMercSlot))
+        {
+        case ARMORY_RESULT_OK:
+            PLRARMORY_LoadMercItems(pGame, pPlayer, pMerc, pArmory, tSlot.nMercSlot, nStatus);
+            break;
+        case ARMORY_RESULT_NO_MERC: nSkipped = ARMORY_LOC_NO_MERC; break;
+        case ARMORY_RESULT_WRONG_MERC: nSkipped = ARMORY_LOC_WRONG_MERC; break;
+        case ARMORY_RESULT_NO_ACTIVE_SLOT: nSkipped = ARMORY_LOC_NO_ACTIVE; break;
+        default: nSkipped = ARMORY_LOC_NO_ROOM; break;
+        }
+
+        if (nSkipped != ARMORY_LOC_OK)
+        {
+            memset(&nStatus[ARMORY_PLAYER_LOCS], nSkipped, ARMORY_MERC_LOCS);
+        }
+    }
+
+    // 5. Skills to select and hotkeys, now that the skills and the weapons are what the loadout says.
     PLRARMORY_ApplyBindings(pGame, pPlayer, pClient, &tSlot);
 
     UNITS_RefreshInventory(pPlayer, 1);
     D2GAME_UpdatePlayerVitals_6FC4B240(pGame, pPlayer);
     PLRARMORY_ClampVitals(pPlayer);
 
-    memcpy(pReport->nPlayerLocs, nStatus, ARMORY_PLAYER_LOCS);
-    memcpy(pReport->nMercLocs, &nStatus[ARMORY_PLAYER_LOCS], ARMORY_MERC_LOCS);
-    pReport->nResult = ARMORY_RESULT_OK;
-    if (pReport->nUnspentStatPoints || pReport->nUnspentSkillPoints)
+    PLRARMORY_FinishReport(pReport, nStatus);
+    return pReport->nResult;
+}
+
+D2ArmoryResult __fastcall PLRARMORY_LoadMercSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, D2ArmoryLoadReportStrc* pReport)
+{
+    *pReport = {};
+
+    D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(SUNIT_GetClientFromPlayer(pPlayer, __FILE__, __LINE__), 0);
+    if (nSlot < 0 || nSlot >= ARMORY_SLOT_COUNT || pPlayer->dwUnitType != UNIT_PLAYER)
     {
-        pReport->nResult = ARMORY_RESULT_PARTIAL;
+        pReport->nResult = ARMORY_RESULT_BAD_SLOT;
+        return pReport->nResult;
     }
 
-    for (uint8_t nLocStatus : nStatus)
+    if (!pArmory || !pArmory->tMercSlots[nSlot].bUsed)
     {
-        if (nLocStatus != ARMORY_LOC_OK)
-        {
-            pReport->nResult = ARMORY_RESULT_PARTIAL;
-        }
+        pReport->nResult = ARMORY_RESULT_EMPTY_SLOT;
+        return pReport->nResult;
     }
 
+    pReport->nResult = PLRARMORY_CanLoad(pGame, pPlayer);
+    if (pReport->nResult != ARMORY_RESULT_OK)
+    {
+        return pReport->nResult;
+    }
+
+    if (!pArmory->tUnreadableSection.empty() || !PLRARMORY_HasItemIdStat())
+    {
+        pReport->nResult = ARMORY_RESULT_UNAVAILABLE;
+        return pReport->nResult;
+    }
+
+    D2UnitStrc* pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
+    pReport->nResult = PLRARMORY_PrepareMercLoad(pGame, pPlayer, pMerc, pArmory, nSlot);
+    if (pReport->nResult != ARMORY_RESULT_OK)
+    {
+        return pReport->nResult;
+    }
+
+    PLRARMORY_StartLoadCooldown(pArmory);
+
+    uint8_t nStatus[ARMORY_LOC_COUNT] = {};
+    PLRARMORY_LoadMercItems(pGame, pPlayer, pMerc, pArmory, nSlot, nStatus);
+    UNITS_RefreshInventory(pPlayer, 1);
+
+    PLRARMORY_FinishReport(pReport, nStatus);
     return pReport->nResult;
 }
 
@@ -2228,30 +2543,17 @@ static void PLRARMORY_SendPacket(D2ClientStrc* pClient, D2ArmoryPacketSrv12* pPa
     D2GAME_PACKETS_SendPacket_6FC3C710(pClient, pPacket, sizeof(*pPacket));
 }
 
-// The reference of doll location nLoc of a slot.
-static const D2ArmoryItemRefStrc& PLRARMORY_GetLocRef(const D2ArmorySlotStrc* pSlot, int32_t nLoc)
-{
-    return nLoc < ARMORY_PLAYER_LOCS ? pSlot->tPlayerItems[nLoc] : pSlot->tMercItems[nLoc - ARMORY_PLAYER_LOCS];
-}
-
 // The active loadout is what is worn: its doll shows what it holds at a location, else the worn item there. False when the
-// location is not shown that way (another slot, or a mercenary location without a living mercenary).
+// location is not shown that way (not the active loadout of its kind, or a mercenary loadout without a living mercenary
+// of its type).
 static bool PLRARMORY_GetActiveView(D2GameStrc* pGame, D2UnitStrc* pPlayer, const D2ArmoryStrc* pArmory, int32_t nSlot, int32_t nLoc, D2UnitStrc** ppWorn)
 {
     *ppWorn = nullptr;
-    if (nSlot != pArmory->nActiveSlot || !pArmory->tSlots[nSlot].bUsed)
+    const int32_t bMerc = PLRARMORY_IsMercLoc(nLoc);
+    D2UnitStrc* pMerc = bMerc ? PLRARMORY_GetLivingMerc(pGame, pPlayer) : nullptr;
+    if (nSlot != PLRARMORY_GetFollowingSlot(pArmory, pMerc, bMerc) || !PLRARMORY_IsLocSlotUsed(pArmory, nSlot, nLoc))
     {
         return false;
-    }
-
-    D2UnitStrc* pMerc = nullptr;
-    if (nLoc >= ARMORY_PLAYER_LOCS)
-    {
-        pMerc = PLRARMORY_GetLivingMerc(pGame, pPlayer);
-        if (!pMerc)
-        {
-            return false;
-        }
     }
 
     *ppWorn = PLRARMORY_GetWornItem(pPlayer, pMerc, nLoc);
@@ -2277,13 +2579,8 @@ static uint8_t PLRARMORY_GetPlace(D2GameStrc* pGame, D2UnitStrc* pPlayer, const 
         return ARMORY_PLACE_EMPTY;
     }
 
-    const D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRef(&pArmory->tSlots[nSlot], nLoc);
-    if (tRef.nId == ARMORY_MERC_NOT_SAVED)
-    {
-        return ARMORY_PLACE_MERC_NOT_SAVED;
-    }
-
-    if (!tRef.nId)
+    const D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRef(pArmory, nSlot, nLoc);
+    if (!tRef.nId || !PLRARMORY_IsLocSlotUsed(pArmory, nSlot, nLoc))
     {
         return ARMORY_PLACE_EMPTY;
     }
@@ -2297,7 +2594,7 @@ static uint8_t PLRARMORY_GetPlace(D2GameStrc* pGame, D2UnitStrc* pPlayer, const 
     int32_t nHolderLoc = 0;
     if (PLRARMORY_FindHeld(pArmory, tRef, &nHolderSlot, &nHolderLoc))
     {
-        return (uint8_t)(ARMORY_PLACE_OTHER_DOLL | (nHolderSlot << 4));
+        return (uint8_t)((PLRARMORY_IsMercLoc(nHolderLoc) ? ARMORY_PLACE_OTHER_MERC_DOLL : ARMORY_PLACE_OTHER_DOLL) | (nHolderSlot << 4));
     }
 
     D2UnitStrc* pOwner = nullptr;
@@ -2335,8 +2632,8 @@ static void PLRARMORY_GetLocItemBitstream(D2GameStrc* pGame, D2UnitStrc* pPlayer
         return;
     }
 
-    const D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRef(&pArmory->tSlots[nSlot], nLoc);
-    if (!pArmory->tSlots[nSlot].bUsed || !tRef.nId || tRef.nId == ARMORY_MERC_NOT_SAVED)
+    const D2ArmoryItemRefStrc& tRef = PLRARMORY_GetLocRef(pArmory, nSlot, nLoc);
+    if (!PLRARMORY_IsLocSlotUsed(pArmory, nSlot, nLoc) || !tRef.nId)
     {
         return;
     }
@@ -2421,11 +2718,14 @@ void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32
 
     D2ArmoryStrc* pArmory = PLRARMORY_GetArmory(pClient, 0);
     D2ArmorySlotStrc tSlot = {};
+    D2ArmoryMercSlotStrc tMercSlot = {};
     if (pArmory)
     {
         tSlot = pArmory->tSlots[nSlot];
+        tMercSlot = pArmory->tMercSlots[nSlot];
     }
 
+    // The player loadout; the linked mercenary loadout in the high nibble of bUsed.
     D2ArmoryPacketSrv12 tPacket = {};
     tPacket.nType = ARMORY_SRV_SLOT_HEADER;
     tPacket.nSlot = (uint8_t)nSlot;
@@ -2435,38 +2735,58 @@ void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32
         tPacket.tHeader.bUsed |= ARMORY_SLOT_ACTIVE;
     }
 
+    if (tSlot.bUsed && tSlot.nMercSlot < ARMORY_SLOT_COUNT)
+    {
+        tPacket.tHeader.bUsed |= (uint8_t)((tSlot.nMercSlot + 1) << 4);
+    }
+
     memcpy(tPacket.tHeader.szName, tSlot.szName, sizeof(tPacket.tHeader.szName));
     memcpy(tPacket.tHeader.nStatPoints, tSlot.nStatPoints, sizeof(tPacket.tHeader.nStatPoints));
     PLRARMORY_SendPacket(pClient, &tPacket);
 
-    if (!tSlot.bUsed)
+    // The mercenary loadout.
+    tPacket = {};
+    tPacket.nType = ARMORY_SRV_MERC_HEADER;
+    tPacket.nSlot = (uint8_t)nSlot;
+    tPacket.tMercHeader.bUsed = tMercSlot.bUsed ? ARMORY_SLOT_USED : 0;
+    if (tMercSlot.bUsed && pArmory->nActiveMercSlot == nSlot)
     {
-        if (pArmory)
-        {
-            PLRARMORY_SendSlotItems(pGame, pPlayer, pClient, pArmory, nSlot);
-        }
+        tPacket.tMercHeader.bUsed |= ARMORY_SLOT_ACTIVE;
+    }
 
+    memcpy(tPacket.tMercHeader.szName, tMercSlot.szName, sizeof(tPacket.tMercHeader.szName));
+    tPacket.tMercHeader.nMercClass = tMercSlot.nMercClass;
+    PLRARMORY_SendPacket(pClient, &tPacket);
+
+    if (!pArmory)
+    {
         return;
     }
 
-    tPacket = {};
-    tPacket.nType = ARMORY_SRV_SLOT_LOCS;
-    tPacket.nSlot = (uint8_t)nSlot;
-    for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
-    {
-        tPacket.tLocs.nPlaces[nLoc] = PLRARMORY_GetPlace(pGame, pPlayer, pArmory, nSlot, nLoc);
-    }
-
-    PLRARMORY_SendPacket(pClient, &tPacket);
-
-    for (int32_t nPart = 0; nPart * ARMORY_SKILLS_PER_PACKET < ARMORY_SKILL_COUNT; ++nPart)
+    if (tSlot.bUsed || tMercSlot.bUsed)
     {
         tPacket = {};
-        tPacket.nType = ARMORY_SRV_SLOT_SKILLS;
+        tPacket.nType = ARMORY_SRV_SLOT_LOCS;
         tPacket.nSlot = (uint8_t)nSlot;
-        tPacket.tSkills.nPart = (uint8_t)nPart;
-        memcpy(tPacket.tSkills.nSkillPoints, &tSlot.nSkillPoints[nPart * ARMORY_SKILLS_PER_PACKET], ARMORY_SKILLS_PER_PACKET);
+        for (int32_t nLoc = 0; nLoc < ARMORY_LOC_COUNT; ++nLoc)
+        {
+            tPacket.tLocs.nPlaces[nLoc] = PLRARMORY_GetPlace(pGame, pPlayer, pArmory, nSlot, nLoc);
+        }
+
         PLRARMORY_SendPacket(pClient, &tPacket);
+    }
+
+    if (tSlot.bUsed)
+    {
+        for (int32_t nPart = 0; nPart * ARMORY_SKILLS_PER_PACKET < ARMORY_SKILL_COUNT; ++nPart)
+        {
+            tPacket = {};
+            tPacket.nType = ARMORY_SRV_SLOT_SKILLS;
+            tPacket.nSlot = (uint8_t)nSlot;
+            tPacket.tSkills.nPart = (uint8_t)nPart;
+            memcpy(tPacket.tSkills.nSkillPoints, &tSlot.nSkillPoints[nPart * ARMORY_SKILLS_PER_PACKET], ARMORY_SKILLS_PER_PACKET);
+            PLRARMORY_SendPacket(pClient, &tPacket);
+        }
     }
 
     PLRARMORY_SendSlotItems(pGame, pPlayer, pClient, pArmory, nSlot);
@@ -2532,7 +2852,8 @@ int32_t __fastcall PLRARMORY_PacketCallback_Rcv0x65(D2GameStrc* pGame, D2UnitStr
     }
 
     const D2ArmoryPacketClt65* pPacket65 = (const D2ArmoryPacketClt65*)pPacket;
-    const int32_t nSlot = pPacket65->nSlot;
+    const int32_t bMerc = (pPacket65->nSlot & ARMORY_MERC_SLOT_FLAG) != 0;
+    const int32_t nSlot = pPacket65->nSlot & ~ARMORY_MERC_SLOT_FLAG;
 
     char szName[ARMORY_NAME_LENGTH] = {};
     memcpy(szName, pPacket65->szName, sizeof(szName));
@@ -2560,19 +2881,30 @@ int32_t __fastcall PLRARMORY_PacketCallback_Rcv0x65(D2GameStrc* pGame, D2UnitStr
         return 0;
 
     case ARMORY_CMD_SAVE:
-        tReport.nResult = PLRARMORY_SaveSlot(pGame, pUnit, nSlot, szName);
+        tReport.nResult = bMerc ? PLRARMORY_SaveMercSlot(pGame, pUnit, nSlot, szName) : PLRARMORY_SaveSlot(pGame, pUnit, nSlot, szName);
         break;
 
     case ARMORY_CMD_LOAD:
-        PLRARMORY_LoadSlot(pGame, pUnit, nSlot, &tReport);
+        if (bMerc)
+        {
+            PLRARMORY_LoadMercSlot(pGame, pUnit, nSlot, &tReport);
+        }
+        else
+        {
+            PLRARMORY_LoadSlot(pGame, pUnit, nSlot, &tReport);
+        }
         break;
 
     case ARMORY_CMD_RENAME:
-        tReport.nResult = PLRARMORY_RenameSlot(pUnit, nSlot, szName);
+        tReport.nResult = PLRARMORY_RenameSlot(pUnit, nSlot, bMerc, szName);
         break;
 
     case ARMORY_CMD_CLEAR:
-        tReport.nResult = PLRARMORY_ClearSlot(pGame, pUnit, nSlot);
+        tReport.nResult = PLRARMORY_ClearSlot(pGame, pUnit, nSlot, bMerc);
+        break;
+
+    case ARMORY_CMD_LINK:
+        tReport.nResult = PLRARMORY_LinkSlot(pUnit, nSlot, nLoc ? nLoc - 1 : ARMORY_NO_SLOT);
         break;
 
     case ARMORY_CMD_DOLL_PUT:
@@ -2593,7 +2925,7 @@ int32_t __fastcall PLRARMORY_PacketCallback_Rcv0x65(D2GameStrc* pGame, D2UnitStr
         PLRARMORY_SendSlot(pGame, pUnit, i);
     }
 
-    PLRARMORY_SendResult(pUnit, pPacket65->nCommand, nSlot, &tReport);
+    PLRARMORY_SendResult(pUnit, pPacket65->nCommand, pPacket65->nSlot, &tReport);
     return 0;
 }
 
