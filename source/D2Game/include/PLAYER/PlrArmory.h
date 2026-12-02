@@ -56,6 +56,31 @@ struct D2ArmoryStrc
 	D2ArmorySlotStrc tSlots[ARMORY_SLOT_COUNT];
 };
 
+// A merc item id that means "the mercenary was not there when the loadout was saved: leave its equipment alone".
+constexpr uint32_t ARMORY_MERC_NOT_SAVED = 0xFFFFFFFFu;
+
+enum D2ArmoryResult : uint8_t
+{
+	ARMORY_RESULT_OK = 0,
+	ARMORY_RESULT_PARTIAL,				// loaded, but some items or points could not be applied (see the per-location report)
+	ARMORY_RESULT_BAD_SLOT,
+	ARMORY_RESULT_EMPTY_SLOT,
+	ARMORY_RESULT_NOT_IN_TOWN,
+	ARMORY_RESULT_BUSY,				// dead, casting, trading, or holding an item on the cursor
+	ARMORY_RESULT_COOLDOWN,
+	ARMORY_RESULT_NO_EXPANSION,
+};
+
+// Why a body location was not set as the loadout says. One byte per location in the load report.
+enum D2ArmoryLocationStatus : uint8_t
+{
+	ARMORY_LOC_OK = 0,
+	ARMORY_LOC_MISSING,					// the item is no longer the character's (sold, dropped, traded)
+	ARMORY_LOC_REQUIREMENTS,				// the character (or mercenary) cannot use it
+	ARMORY_LOC_NO_ROOM,					// what was worn there could not be put in the stash or the inventory
+	ARMORY_LOC_NO_MERC,					// the loadout has mercenary items but there is no living mercenary
+};
+
 // The armory of a client, nullptr when it has none and bCreate is false.
 D2ArmoryStrc* __fastcall PLRARMORY_GetArmory(D2ClientStrc* pClient, int32_t bCreate);
 // Forget the client's armory. Called when the client leaves its game.
@@ -65,5 +90,14 @@ void __fastcall PLRARMORY_FreeArmory(D2ClientStrc* pClient);
 int32_t __fastcall PLRARMORY_WriteSaveSection(D2ClientStrc* pClient, uint8_t** ppSection, const uint8_t* pEnd);
 // Read the armory section if the save file has one. Never fails the load: a missing or unreadable section is an empty armory.
 void __fastcall PLRARMORY_ReadSaveSection(D2ClientStrc* pClient, uint8_t** ppSection, const uint8_t* pEnd);
+
+
+// Remember what pPlayer wears, its stat and skill allocation and its skill bindings in slot nSlot, under szName.
+D2ArmoryResult __fastcall PLRARMORY_SaveSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot, const char* szName);
+D2ArmoryResult __fastcall PLRARMORY_RenameSlot(D2UnitStrc* pPlayer, int32_t nSlot, const char* szName);
+D2ArmoryResult __fastcall PLRARMORY_ClearSlot(D2UnitStrc* pPlayer, int32_t nSlot);
+
+// The persistent armory id of an item, 0 if it has none.
+uint32_t __fastcall PLRARMORY_GetItemId(D2UnitStrc* pItem);
 
 #endif
