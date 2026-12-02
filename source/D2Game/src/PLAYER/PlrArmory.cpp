@@ -16,9 +16,14 @@
 #include <Units/Units.h>
 
 #include <D2Dungeon.h>
+#include <D2Items.h>
+#include <DataTbls/MonsterIds.h>
 
 #include "GAME/Clients.h"
 #include "GAME/SCmd.h"
+#include "ITEMS/ItemMode.h"
+#include "ITEMS/Items.h"
+#include "PLAYER/PlrMsg.h"
 #include "PLAYER/Player.h"
 #include "PLAYER/PlayerPets.h"
 #include "PLAYER/PlayerStats.h"
@@ -608,6 +613,421 @@ static void PLRARMORY_ClampVitals(D2UnitStrc* pPlayer)
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// Load: equipment
+
+constexpr uint8_t gnArmoryMercBodyLocs[ARMORY_MERC_LOCS] = { BODYLOC_HEAD, BODYLOC_TORSO, BODYLOC_RARM, BODYLOC_LARM };
+
+// The item with the id among the player's items (body, inventory, cube, stash) or the mercenary's, and its owner.
+static D2UnitStrc* PLRARMORY_FindItemById(D2GameStrc* pGame, D2UnitStrc* pPlayer, uint32_t nId, D2UnitStrc** ppOwner)
+{
+    *ppOwner = nullptr;
+    if (!nId || nId == ARMORY_MERC_NOT_SAVED)
+    {
+        return nullptr;
+    }
+
+    D2UnitStrc* aOwners[2] = { pPlayer, PLAYERPETS_GetFirstPetByType(pGame, pPlayer, 7, 0) };
+    for (D2UnitStrc* pOwner : aOwners)
+    {
+        if (!pOwner || !pOwner->pInventory)
+        {
+            continue;
+        }
+
+        for (D2UnitStrc* pEntry = INVENTORY_GetFirstItem(pOwner->pInventory); pEntry; pEntry = INVENTORY_GetNextItem(pEntry))
+        {
+            D2UnitStrc* pItem = INVENTORY_UnitIsItem(pEntry);
+            if (pItem && (pItem->dwAnimMode == IMODE_STORED || pItem->dwAnimMode == IMODE_EQUIP) && PLRARMORY_GetItemId(pItem) == nId)
+            {
+                *ppOwner = pOwner;
+                return pItem;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+// Put the item on the player's cursor into the stash, else the inventory. False when neither has room.
+static int32_t PLRARMORY_StoreCursorItem(D2GameStrc* pGame, D2UnitStrc* pPlayer)
+{
+    D2UnitStrc* pItem = INVENTORY_GetCursorItem(pPlayer->pInventory);
+    if (!pItem)
+    {
+        return 1;
+    }
+
+    return ITEMMODE_PlaceItemAtFreeInventoryPosition(pGame, pPlayer, pItem, 0, INVPAGE_STASH, __FILE__, __LINE__)
+        || ITEMMODE_PlaceItemAtFreeInventoryPosition(pGame, pPlayer, pItem, 0, INVPAGE_INVENTORY, __FILE__, __LINE__);
+}
+
+// Take a stored item (inventory, cube or stash) to the player's cursor. ITEMMODE_RemoveStoredItem with nUpdateMode 1,
+// without its check that the stash or cube is open: the armory moves items the player does not hold in a window.
+static int32_t PLRARMORY_TakeStoredItemToCursor(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pItem)
+{
+    D2InventoryStrc* pInventory = pPlayer->pInventory;
+    if (INVENTORY_GetCursorItem(pInventory) || pItem->dwAnimMode != IMODE_STORED)
+    {
+        return 0;
+    }
+
+    if (INVENTORY_RemoveItemFromInventory(pInventory, pItem) != pItem)
+    {
+        return 0;
+    }
+
+    D2GAME_ITEMS_UpdateTransferredProperties_6FC424E0(pGame, pItem, pPlayer, 0, 1);
+    if (ITEMS_IsCharmUsable(pItem, pPlayer))
+    {
+        D2GAME_ITEMS_UpdateInventoryItems_6FC44A90(pGame, pPlayer, 0);
+        UNITS_RefreshInventory(pPlayer, 1);
+    }
+
+    ITEMMODE_UpdateBookScrollSkillQuantity(pPlayer, pItem, 0);
+
+    ITEMS_SetItemCell(pItem, ITEMS_GetInvPage(pItem));
+    ITEMS_SetInvPage(pItem, INVPAGE_NULL);
+    INVENTORY_SetCursorItem(pInventory, pItem);
+    UNITS_ChangeAnimMode(pItem, IMODE_ONCURSOR);
+    ITEMS_SetItemCMDFlag(pItem, 4, 1);
+    INVENTORY_AddItemToCommandQueue(pInventory, pItem);
+    UNITS_RefreshInventory(pPlayer, 1);
+    return 1;
+}
+
+// Take what the player wears at nBodyLoc off (to the cursor), then into the stash or the inventory. When there is no
+// room, it goes back where it was and the function fails.
+static int32_t PLRARMORY_UnequipPlayerItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, uint8_t nBodyLoc)
+{
+    D2UnitStrc* pItem = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
+    if (!pItem)
+    {
+        return 1;
+    }
+
+    int32_t nItemStatus = 0;
+    if (!ITEMMODE_UnequipBodyItem(pGame, pPlayer, nBodyLoc, 0, &nItemStatus))
+    {
+        return 0;
+    }
+
+    if (PLRARMORY_StoreCursorItem(pGame, pPlayer))
+    {
+        return 1;
+    }
+
+    D2UnitStrc* pCursorItem = INVENTORY_GetCursorItem(pPlayer->pInventory);
+    if (pCursorItem)
+    {
+        ITEMMODE_EquipCursorItem(pGame, pPlayer, pCursorItem->dwUnitId, nBodyLoc, 1, &nItemStatus);
+    }
+
+    return 0;
+}
+
+// As packet 0x61's pick-up branch: the mercenary's item at nBodyLoc becomes a copy on the player's cursor.
+static D2UnitStrc* PLRARMORY_TakeMercItemToCursor(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, uint8_t nBodyLoc)
+{
+    if (INVENTORY_GetCursorItem(pPlayer->pInventory))
+    {
+        return nullptr;
+    }
+
+    D2UnitStrc* pEquippedItem = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, nBodyLoc);
+    if (!pEquippedItem || pEquippedItem->dwAnimMode != IMODE_EQUIP || INVENTORY_RemoveItemFromInventory(pMerc->pInventory, pEquippedItem) != pEquippedItem)
+    {
+        return nullptr;
+    }
+
+    D2GAME_ITEMS_UpdateTransferredProperties_6FC424E0(pGame, pEquippedItem, pMerc, 0, 0);
+    ITEMS_SetItemCMDFlag(pEquippedItem, 16, 1);
+    INVENTORY_AddItemToCommandQueue(pMerc->pInventory, pEquippedItem);
+    UNITS_RefreshInventory(pMerc, 1);
+    D2UnitStrc* pCursorItem = ITEMS_Duplicate(pGame, pEquippedItem, pPlayer, 1);
+    INVENTORY_SetCursorItem(pPlayer->pInventory, pCursorItem);
+    ITEMMODE_MarkItemOnCursor(pGame, pPlayer, pCursorItem);
+    ITEMS_SetItemFlag(pEquippedItem, IFLAG_QUANTITY, 1);
+    D2GAME_ITEMS_UpdateInventoryItems_6FC45050(pGame, pMerc, 0, 0);
+    return pCursorItem;
+}
+
+// What packet 0x61 lets a mercenary wear, and its requirements.
+static int32_t PLRARMORY_CanMercEquip(D2UnitStrc* pMerc, D2UnitStrc* pItem)
+{
+    if (ITEMS_IsQuestItem(pItem) || !ITEMS_CheckItemFlag(pItem, IFLAG_IDENTIFIED, __LINE__, __FILE__) || ITEMS_CheckItemFlag(pItem, IFLAG_BROKEN, __LINE__, __FILE__))
+    {
+        return 0;
+    }
+
+    int32_t bCanBeEquipped = 0;
+    if (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_ARMOR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_HELM))
+    {
+        bCanBeEquipped = 1;
+    }
+    else
+    {
+        switch (pMerc->dwClassId)
+        {
+        case MONSTER_ROGUEHIRE:
+            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_BOW);
+            break;
+        case MONSTER_ACT2HIRE:
+            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SPEAR) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_POLEARM);
+            break;
+        case MONSTER_ACT3HIRE:
+            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SHIELD) || (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) && !ITEMS_CheckWeaponIfTwoHanded(pItem));
+            break;
+        case MONSTER_ACT5HIRE1:
+            bCanBeEquipped = (ITEMS_CheckItemTypeId(pItem, ITEMTYPE_AXE) && !ITEMS_CheckWeaponIfTwoHanded(pItem)) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_PRIMAL_HELM);
+            break;
+        case MONSTER_ACT5HIRE2:
+            bCanBeEquipped = ITEMS_CheckItemTypeId(pItem, ITEMTYPE_SWORD) || ITEMS_CheckItemTypeId(pItem, ITEMTYPE_PRIMAL_HELM);
+            break;
+        default:
+            break;
+        }
+    }
+
+    return bCanBeEquipped && ITEMS_CheckRequirements(pItem, pMerc, 0, nullptr, nullptr, nullptr);
+}
+
+// Take the mercenary's item at nBodyLoc off, into the player's stash or inventory. When there is no room it goes back.
+static int32_t PLRARMORY_UnequipMercItem(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, uint8_t nBodyLoc)
+{
+    D2UnitStrc* pCursorItem = PLRARMORY_TakeMercItemToCursor(pGame, pPlayer, pMerc, nBodyLoc);
+    if (!pCursorItem)
+    {
+        return INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, nBodyLoc) == nullptr;
+    }
+
+    if (PLRARMORY_StoreCursorItem(pGame, pPlayer))
+    {
+        return 1;
+    }
+
+    D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, pCursorItem);
+    return 0;
+}
+
+// Items worn at locations where the loadout wants something else (or nothing) go to the stash or the inventory.
+// Locations nFirst..nLast of the player, against the loadout's ids for nFirstTarget.. (the switch set is handled
+// swapped into the hands).
+static void PLRARMORY_UnequipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const uint32_t* pTargetIds, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+{
+    for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
+    {
+        D2UnitStrc* pItem = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
+        if (!pItem)
+        {
+            continue;
+        }
+
+        // A two-handed weapon is seen from both hands; it belongs to the right one.
+        if (nBodyLoc == BODYLOC_LARM && pItem == INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, BODYLOC_RARM))
+        {
+            continue;
+        }
+
+        const uint32_t nTargetId = pTargetIds[nBodyLoc - nFirst];
+        if (nTargetId && PLRARMORY_GetItemId(pItem) == nTargetId)
+        {
+            continue;
+        }
+
+        if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nBodyLoc))
+        {
+            pStatus[nBodyLoc - nFirst] = ARMORY_LOC_NO_ROOM;
+        }
+    }
+}
+
+// Equip the loadout's items at locations nFirst..nLast that are still empty. The items are found wherever the player
+// keeps them; one the mercenary wears was moved to the player's stash by PLRARMORY_UnequipMerc first.
+static void PLRARMORY_EquipPlayerLocations(D2GameStrc* pGame, D2UnitStrc* pPlayer, const uint32_t* pTargetIds, uint8_t nFirst, uint8_t nLast, uint8_t* pStatus)
+{
+    for (uint8_t nBodyLoc = nFirst; nBodyLoc <= nLast; ++nBodyLoc)
+    {
+        const uint32_t nTargetId = pTargetIds[nBodyLoc - nFirst];
+        if (!nTargetId || pStatus[nBodyLoc - nFirst] != ARMORY_LOC_OK)
+        {
+            continue;
+        }
+
+        D2UnitStrc* pCurrent = INVENTORY_GetItemFromBodyLoc(pPlayer->pInventory, nBodyLoc);
+        if (pCurrent && PLRARMORY_GetItemId(pCurrent) == nTargetId)
+        {
+            continue;
+        }
+
+        D2UnitStrc* pOwner = nullptr;
+        D2UnitStrc* pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+        if (pItem && pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
+        {
+            // Worn at another location of the player (the other ring, the other weapon set): free it first.
+            const uint8_t nOtherBodyLoc = ITEMS_GetBodyLocation(pItem);
+            if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, nOtherBodyLoc))
+            {
+                pStatus[nBodyLoc - nFirst] = ARMORY_LOC_NO_ROOM;
+                continue;
+            }
+
+            pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+        }
+
+        if (!pItem || pOwner != pPlayer || pItem->dwAnimMode != IMODE_STORED)
+        {
+            pStatus[nBodyLoc - nFirst] = ARMORY_LOC_MISSING;
+            continue;
+        }
+
+        // ITEMMODE_EquipStoredItem asserts and exits when the item cannot go there: check body location, hands and
+        // requirements first, as ITEMMODE_EquipCursorItem does.
+        if (D2Common_10299(pPlayer, nBodyLoc, pItem, 0) != 1 || !ITEMMODE_EquipStoredItem(pGame, pPlayer, pItem->dwUnitId, nBodyLoc))
+        {
+            pStatus[nBodyLoc - nFirst] = ARMORY_LOC_REQUIREMENTS;
+        }
+    }
+}
+
+static void PLRARMORY_UnequipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pSlot, uint8_t* pStatus)
+{
+    for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
+    {
+        const uint32_t nTargetId = pSlot->nMercItemIds[i];
+        if (nTargetId == ARMORY_MERC_NOT_SAVED)
+        {
+            continue;
+        }
+
+        D2UnitStrc* pItem = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, gnArmoryMercBodyLocs[i]);
+        if (!pItem || (gnArmoryMercBodyLocs[i] == BODYLOC_LARM && pItem == INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, BODYLOC_RARM)))
+        {
+            continue;
+        }
+
+        if (nTargetId && PLRARMORY_GetItemId(pItem) == nTargetId)
+        {
+            continue;
+        }
+
+        if (!PLRARMORY_UnequipMercItem(pGame, pPlayer, pMerc, gnArmoryMercBodyLocs[i]))
+        {
+            pStatus[i] = ARMORY_LOC_NO_ROOM;
+        }
+    }
+}
+
+static void PLRARMORY_EquipMerc(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2UnitStrc* pMerc, const D2ArmorySlotStrc* pSlot, uint8_t* pStatus)
+{
+    for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
+    {
+        const uint32_t nTargetId = pSlot->nMercItemIds[i];
+        if (!nTargetId || nTargetId == ARMORY_MERC_NOT_SAVED || pStatus[i] != ARMORY_LOC_OK)
+        {
+            continue;
+        }
+
+        D2UnitStrc* pCurrent = INVENTORY_GetItemFromBodyLoc(pMerc->pInventory, gnArmoryMercBodyLocs[i]);
+        if (pCurrent && PLRARMORY_GetItemId(pCurrent) == nTargetId)
+        {
+            continue;
+        }
+
+        D2UnitStrc* pOwner = nullptr;
+        D2UnitStrc* pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+        if (pItem && pOwner == pPlayer && pItem->dwAnimMode == IMODE_EQUIP)
+        {
+            // The player wears it (the player's equipment was set first): the loadout gives it to the mercenary.
+            if (!PLRARMORY_UnequipPlayerItem(pGame, pPlayer, ITEMS_GetBodyLocation(pItem)))
+            {
+                pStatus[i] = ARMORY_LOC_NO_ROOM;
+                continue;
+            }
+
+            pItem = PLRARMORY_FindItemById(pGame, pPlayer, nTargetId, &pOwner);
+        }
+
+        if (!pItem || pOwner != pPlayer || pItem->dwAnimMode != IMODE_STORED)
+        {
+            pStatus[i] = ARMORY_LOC_MISSING;
+            continue;
+        }
+
+        if (!PLRARMORY_CanMercEquip(pMerc, pItem))
+        {
+            pStatus[i] = ARMORY_LOC_REQUIREMENTS;
+            continue;
+        }
+
+        if (!PLRARMORY_TakeStoredItemToCursor(pGame, pPlayer, pItem))
+        {
+            pStatus[i] = ARMORY_LOC_MISSING;
+            continue;
+        }
+
+        // Copies the item onto the mercenary and takes it off the player's cursor; what the mercenary wore there
+        // comes back to the cursor.
+        if (!D2GAME_MERCS_EquipItem_6FC88D10(pGame, pPlayer, pMerc, pItem))
+        {
+            pStatus[i] = ARMORY_LOC_REQUIREMENTS;
+        }
+
+        if (!PLRARMORY_StoreCursorItem(pGame, pPlayer))
+        {
+            // Nowhere to put what came back: the mercenary keeps the loadout's item, the other one stays on the
+            // cursor, where the player can place it.
+            pStatus[i] = ARMORY_LOC_NO_ROOM;
+        }
+    }
+}
+
+// Selected skills and hotkeys, for the skills the character has now.
+static void PLRARMORY_ApplyBindings(D2GameStrc* pGame, D2UnitStrc* pPlayer, D2ClientStrc* pClient, const D2ArmorySlotStrc* pSlot)
+{
+    auto HasSkill = [pPlayer](int32_t nSkillId) {
+        if (nSkillId < 0 || nSkillId >= sgptDataTables->nSkillsTxtRecordCount)
+        {
+            return false;
+        }
+
+        D2SkillStrc* pSkill = SKILLS_GetSkillById(pPlayer, nSkillId, -1);
+        return pSkill && SKILLS_GetSkillLevel(pPlayer, pSkill, 1) > 0;
+    };
+
+    // As packet 0x3C.
+    if (HasSkill(pSlot->nLeftSkillId))
+    {
+        D2GAME_AssignSkill_6FD13800(pPlayer, 1, pSlot->nLeftSkillId, -1);
+        UNITS_InitLeftSkill(pPlayer);
+    }
+
+    if (HasSkill(pSlot->nRightSkillId))
+    {
+        D2GAME_AssignSkill_6FD13800(pPlayer, 0, pSlot->nRightSkillId, -1);
+        UNITS_InitRightSkill(pPlayer);
+    }
+
+    if (HasSkill(pSlot->nSwitchLeftSkillId))
+    {
+        UNITS_SetSwitchLeftSkill(pPlayer, pSlot->nSwitchLeftSkillId, -1);
+    }
+
+    if (HasSkill(pSlot->nSwitchRightSkillId))
+    {
+        UNITS_SetSwitchRightSkill(pPlayer, pSlot->nSwitchRightSkillId, -1);
+    }
+
+    // As packet 0x51, then told to the client as on joining (CLIENTS_...: packet 0x7B).
+    for (int32_t i = 0; i < ARMORY_HOTKEY_COUNT; ++i)
+    {
+        const int16_t nSkillId = HasSkill(pSlot->tHotkeys[i].nSkillId) ? pSlot->tHotkeys[i].nSkillId : -1;
+        const uint8_t nHand = nSkillId >= 0 ? pSlot->tHotkeys[i].nHand : 0;
+        PLAYER_SetSkillHotKey(pGame, pPlayer, i, nSkillId, nHand, -1);
+        D2GAME_PACKETS_SendPacket0x7B_6FC3F720(pClient, (BYTE)i, nSkillId, nHand, -1);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Load
 
 D2ArmoryResult __fastcall PLRARMORY_CanLoad(D2GameStrc* pGame, D2UnitStrc* pPlayer)
@@ -678,18 +1098,96 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
     // The slot may be changed by nothing below, but work on a copy all the same.
     const D2ArmorySlotStrc tSlot = *pSlot;
 
-    // Points first, so the requirements of the items equipped afterwards see the final attributes.
+    D2UnitStrc* pMerc = PLAYERPETS_GetFirstPetByType(pGame, pPlayer, 7, 0);
+    int32_t bHasMercItems = 0;
+    for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
+    {
+        bHasMercItems |= tSlot.nMercItemIds[i] != 0 && tSlot.nMercItemIds[i] != ARMORY_MERC_NOT_SAVED;
+    }
+
+    if (pMerc && SUNIT_IsDead(pMerc))
+    {
+        pMerc = nullptr;
+    }
+
+    if (pMerc && !pMerc->pInventory)
+    {
+        INVENTORY_AllocInventory(nullptr, pMerc);
+    }
+
+    // 1. Take off what the loadout does not want: the player's first set and other locations, the switch set (swapped
+    //    into the hands, where its items take part in nothing until swapped back), then the mercenary.
+    PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+
+    int32_t nItemStatus = 0;
+    const int32_t bSwapped = ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
+    if (bSwapped)
+    {
+        PLRARMORY_UnequipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+        ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
+    }
+
+    if (pMerc && pMerc->pInventory)
+    {
+        PLRARMORY_UnequipMerc(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
+    }
+
+    // 2. Points, so the requirements of the items equipped next see the final attributes.
     PLRARMORY_ResetStatPoints(pPlayer, pCharStatsTxtRecord);
     PLRARMORY_ResetSkillPoints(pPlayer, pClient);
     pReport->nUnspentStatPoints = (uint16_t)PLRARMORY_SpendStatPoints(pPlayer, &tSlot);
     pReport->nUnspentSkillPoints = (uint16_t)PLRARMORY_SpendSkillPoints(pPlayer, &tSlot);
     PLAYERPETS_UpdatePetLimits(pGame, pPlayer);
 
+    // 3. Put on what the loadout wants: first set, switch set (swapped into the hands again), mercenary.
+    PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_HEAD - 1], BODYLOC_HEAD, BODYLOC_GLOVES, &pReport->nPlayerLocs[BODYLOC_HEAD - 1]);
+    if (bSwapped && ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus))
+    {
+        PLRARMORY_EquipPlayerLocations(pGame, pPlayer, &tSlot.nPlayerItemIds[BODYLOC_SWRARM - 1], BODYLOC_RARM, BODYLOC_LARM, &pReport->nPlayerLocs[BODYLOC_SWRARM - 1]);
+        ITEMMODE_SwapWeaponSets(pGame, pPlayer, &nItemStatus);
+    }
+
+    if (pMerc && pMerc->pInventory)
+    {
+        PLRARMORY_EquipMerc(pGame, pPlayer, pMerc, &tSlot, pReport->nMercLocs);
+    }
+    else if (bHasMercItems)
+    {
+        for (int32_t i = 0; i < ARMORY_MERC_LOCS; ++i)
+        {
+            if (tSlot.nMercItemIds[i] != 0 && tSlot.nMercItemIds[i] != ARMORY_MERC_NOT_SAVED)
+            {
+                pReport->nMercLocs[i] = ARMORY_LOC_NO_MERC;
+            }
+        }
+    }
+
+    // 4. Skills to select and hotkeys, now that the skills and the weapons are what the loadout says.
+    PLRARMORY_ApplyBindings(pGame, pPlayer, pClient, &tSlot);
+
+    UNITS_RefreshInventory(pPlayer, 1);
+    D2GAME_UpdatePlayerVitals_6FC4B240(pGame, pPlayer);
     PLRARMORY_ClampVitals(pPlayer);
 
     if (pReport->nUnspentStatPoints || pReport->nUnspentSkillPoints)
     {
         pReport->nResult = ARMORY_RESULT_PARTIAL;
+    }
+
+    for (uint8_t nStatus : pReport->nPlayerLocs)
+    {
+        if (nStatus != ARMORY_LOC_OK)
+        {
+            pReport->nResult = ARMORY_RESULT_PARTIAL;
+        }
+    }
+
+    for (uint8_t nStatus : pReport->nMercLocs)
+    {
+        if (nStatus != ARMORY_LOC_OK)
+        {
+            pReport->nResult = ARMORY_RESULT_PARTIAL;
+        }
     }
 
     return pReport->nResult;
