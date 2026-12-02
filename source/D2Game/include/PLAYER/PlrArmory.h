@@ -9,6 +9,7 @@
 
 struct D2ClientStrc;
 struct D2GameStrc;
+struct D2ObjOperateFnStrc;
 struct D2UnitStrc;
 
 constexpr int32_t ARMORY_SLOT_COUNT = 5;
@@ -116,6 +117,7 @@ enum D2ArmoryServerPacketType : uint8_t
 	ARMORY_SRV_SLOT_ITEMS,			// item class ids, ARMORY_ITEMS_PER_PACKET a part
 	ARMORY_SRV_SLOT_SKILLS,			// hard skill levels, ARMORY_SKILLS_PER_PACKET a part
 	ARMORY_SRV_RESULT,				// the result of a command
+	ARMORY_SRV_OPEN_PANEL,			// the player operated an armory object: open the panel (it asks for the slots itself)
 };
 
 constexpr int32_t ARMORY_ITEMS_PER_PACKET = 11;
@@ -203,6 +205,12 @@ D2ArmoryResult __fastcall PLRARMORY_LoadSlot(D2GameStrc* pGame, D2UnitStrc* pPla
 int32_t __fastcall PLRARMORY_PacketCallback_Rcv0x65(D2GameStrc* pGame, D2UnitStrc* pUnit, void* pPacket, int32_t nSize);
 // Send slot nSlot's description (packets 0x12 of the slot types).
 void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32_t nSlot);
+
+// The armory object: objects.txt rows with this OperateFn open the armory panel, as the stash opens the stash. 74 is the first
+// free entry of gpObjOperateFnTable.
+constexpr int32_t ARMORY_OPERATE_FN = 74;
+// Operate function ARMORY_OPERATE_FN, in gpObjOperateFnTable. Like the stash's (OBJECTS_OperateFunction32_Bank): only in town.
+int32_t __fastcall OBJECTS_OperateFunction74_Armory(D2ObjOperateFnStrc* pOp, int32_t nOperate);
 
 // The persistent armory id of an item, 0 if it has none.
 uint32_t __fastcall PLRARMORY_GetItemId(D2UnitStrc* pItem);

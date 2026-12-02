@@ -52,6 +52,16 @@ every non-compact item with `Save Bits` set and a non-zero value, and `ITEMS_Dec
 back, so the id survives save and load, the cube, the stash, the ground and the mercenary (`ITEMS_Duplicate` copies
 the list). Compact items (gems, runes, potions) carry no stats, but they never go in a body location.
 
+### An armory object (optional)
+
+Operate function **74** (`OBJECTS_OperateFunction74_Armory`, the first free entry of the operate table) opens the armory
+panel, as operate function 32 opens the stash: only when the player and the object are both in town. Give an
+`objects.txt` row `OperateFn` 74 (with `Selectable0` set and an `OperateRange`, as the stash's row has) and place the
+object in town (a level preset, or a `.ds1` edit). Without one the panel still opens with the K key.
+
+Unlike the stash, operating the object keeps no interaction state on the server: the panel's commands check what they
+need themselves.
+
 ## Save file
 
 The armory is a section appended after the iron golem section:
@@ -66,7 +76,7 @@ The original `D2Net.dll` checks every packet's size, so the armory uses ids it a
 
 * client to server: **0x65**, 17 bytes (`D2GSPacketClt65`, handled by a no-op in 1.10): `{ 0x65, nCommand, nSlot, szName[14] }`.
 * server to client: **0x12**, 26 bytes (declared but never sent in 1.10): `{ 0x12, nType, nSlot, ... }` chunks that
-  describe a slot and the result of a load. Hotkeys and the selected skills travel in the packets the game already
+  describe a slot, the result of a command, and the order to open the panel (sent by the armory object). Hotkeys and the selected skills travel in the packets the game already
   has (0x7B and 0x23).
 
 See `D2Game/include/PLAYER/PlrArmory.h` for the layouts.

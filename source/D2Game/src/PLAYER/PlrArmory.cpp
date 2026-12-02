@@ -24,6 +24,7 @@
 #include "GAME/SCmd.h"
 #include "ITEMS/ItemMode.h"
 #include "ITEMS/Items.h"
+#include "OBJECTS/ObjMode.h"
 #include "PLAYER/PlrMsg.h"
 #include "PLAYER/Player.h"
 #include "PLAYER/PlayerPets.h"
@@ -1273,6 +1274,35 @@ void __fastcall PLRARMORY_SendSlot(D2GameStrc* pGame, D2UnitStrc* pPlayer, int32
         memcpy(tPacket.tSkills.nSkillPoints, &tSlot.nSkillPoints[nPart * ARMORY_SKILLS_PER_PACKET], ARMORY_SKILLS_PER_PACKET);
         PLRARMORY_SendPacket(pClient, &tPacket);
     }
+}
+
+int32_t __fastcall OBJECTS_OperateFunction74_Armory(D2ObjOperateFnStrc* pOp, int32_t nOperate)
+{
+    if (!pOp || !pOp->pObject || !pOp->pPlayer)
+    {
+        return 0;
+    }
+
+    // In town, the player and the object both, as the stash.
+    D2ActiveRoomStrc* pPlayerRoom = UNITS_GetRoom(pOp->pPlayer);
+    D2ActiveRoomStrc* pObjectRoom = UNITS_GetRoom(pOp->pObject);
+    if (!pPlayerRoom || !DUNGEON_IsRoomInTown(pPlayerRoom) || !pObjectRoom || !DUNGEON_IsRoomInTown(pObjectRoom))
+    {
+        return 1;
+    }
+
+    D2ClientStrc* pClient = SUNIT_GetClientFromPlayer(pOp->pPlayer, __FILE__, __LINE__);
+    if (!pClient)
+    {
+        return 1;
+    }
+
+    // Unlike the stash, no interaction state is kept: the panel's commands do their own checks, and the player can walk away with
+    // the panel open, as with the K key.
+    D2ArmoryPacketSrv12 tPacket = {};
+    tPacket.nType = ARMORY_SRV_OPEN_PANEL;
+    PLRARMORY_SendPacket(pClient, &tPacket);
+    return 1;
 }
 
 static void PLRARMORY_SendResult(D2UnitStrc* pPlayer, uint8_t nCommand, int32_t nSlot, const D2ArmoryLoadReportStrc* pReport)

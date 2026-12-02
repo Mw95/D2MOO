@@ -1,4 +1,7 @@
 #include "OBJECTS/ObjMode.h"
+#ifdef D2_ARMORY
+#include "PLAYER/PlrArmory.h"
+#endif
 
 #include <algorithm>
 #include <D2BitManip.h>
@@ -152,9 +155,16 @@ constexpr ObjOperateFunction gpObjOperateFnTable[] =
     OBJECTS_OperateFunction71_SummitDoor,
     OBJECTS_OperateFunction72_LastPortal,
     OBJECTS_OperateFunction73_LastLastPortal,
+#ifdef D2_ARMORY
+    OBJECTS_OperateFunction74_Armory,
+#else
     nullptr,
+#endif
     nullptr,
 };
+#ifdef D2_ARMORY
+static_assert(ARMORY_OPERATE_FN == 74 && std::size(gpObjOperateFnTable) == 76, "The armory's operate function is entry 74");
+#endif
 
 
 //D2Game.0x6FC748A0
