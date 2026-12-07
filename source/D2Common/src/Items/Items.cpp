@@ -4599,10 +4599,133 @@ int __stdcall D2COMMON_11079_Return0(int a1, int a2)
 	return 0;
 }
 
+// Socketable set items (not in the original game).
+// A set item socketed into an item (a set jewel) is a piece of its set while its host is an active equipped item of the wearer:
+// in the wearer's equip page, not on the weapon-switch slots, neither broken nor flagged IFLAG_NOEQUIP. The host can have any quality.
+// Its partial bonuses (SetItems.txt) are the ITEMSET states of the socketed item itself, whose stats reach the wearer through the host;
+// its full-set bonuses (Sets.txt) are the wearer's own set stat list, as for a set item worn on the body.
+
+// The item a socketed item sits in, or NULL when it is not socketed.
+D2UnitStrc* __stdcall ITEMS_GetSocketHost(D2UnitStrc* pItem)
+{
+	if (!pItem || pItem->dwUnitType != UNIT_ITEM || !pItem->pItemData)
+	{
+		return nullptr;
+	}
+
+	D2InventoryStrc* pParentInventory = pItem->pItemData->pExtraData.pParentInv;
+	if (!pParentInventory || !pParentInventory->pOwner || pParentInventory->pOwner->dwUnitType != UNIT_ITEM)
+	{
+		return nullptr;
+	}
+
+	return pParentInventory->pOwner;
+}
+
+// The unit holding pItem in its inventory, when that unit is not itself an item (a player, a hireling, a monster), or NULL.
+static D2UnitStrc* ITEMS_GetWearerOfItem(D2UnitStrc* pItem)
+{
+	if (!pItem || pItem->dwUnitType != UNIT_ITEM || !pItem->pItemData)
+	{
+		return nullptr;
+	}
+
+	D2InventoryStrc* pParentInventory = pItem->pItemData->pExtraData.pParentInv;
+	if (!pParentInventory || !pParentInventory->pOwner || pParentInventory->pOwner->dwUnitType == UNIT_ITEM)
+	{
+		return nullptr;
+	}
+
+	return pParentInventory->pOwner;
+}
+
+// TRUE when pHost is an equipped item of pWearer whose socketed set items count toward their sets.
+BOOL __stdcall ITEMS_IsActiveSocketSetHost(D2UnitStrc* pWearer, D2UnitStrc* pHost)
+{
+	if (!pWearer || !pWearer->pInventory || !pHost || pHost->dwUnitType != UNIT_ITEM || !pHost->pItemData)
+	{
+		return FALSE;
+	}
+
+	if (pHost->pItemData->pExtraData.pParentInv != pWearer->pInventory || INVENTORY_GetItemNodePage(pHost) != NODEPAGE_EQUIP)
+	{
+		return FALSE;
+	}
+
+	const uint8_t nBodyLoc = ITEMS_GetBodyLocation(pHost);
+	if (nBodyLoc == BODYLOC_NONE || nBodyLoc == BODYLOC_SWRARM || nBodyLoc == BODYLOC_SWLARM)
+	{
+		return FALSE;
+	}
+
+	return !(pHost->pItemData->dwItemFlags & (IFLAG_NOEQUIP | IFLAG_BROKEN));
+}
+
+// TRUE when an item holds at least one set item in its sockets.
+BOOL __stdcall ITEMS_HasSocketedSetItems(D2UnitStrc* pItem)
+{
+	if (!pItem || pItem->dwUnitType != UNIT_ITEM || !pItem->pInventory)
+	{
+		return FALSE;
+	}
+
+	for (D2UnitStrc* pSocketed = INVENTORY_GetFirstItem(pItem->pInventory); pSocketed; pSocketed = INVENTORY_GetNextItem(pSocketed))
+	{
+		D2UnitStrc* pSocketedItem = INVENTORY_UnitIsItem(pSocketed);
+		if (pSocketedItem && pSocketedItem->pItemData && pSocketedItem->pItemData->dwQualityNo == ITEMQUAL_SET)
+		{
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+// Adds to nSetItemMask the pieces of set nSetId socketed in pHost.
+static uint32_t ITEMS_AddSocketedSetItemsToMask(D2UnitStrc* pHost, D2UnitStrc* pSetItem, BOOL bDontIgnoreInputItem, int nSetId, uint32_t nSetItemMask)
+{
+	if (!pHost->pInventory)
+	{
+		return nSetItemMask;
+	}
+
+	for (D2UnitStrc* pSocketed = INVENTORY_GetFirstItem(pHost->pInventory); pSocketed; pSocketed = INVENTORY_GetNextItem(pSocketed))
+	{
+		D2UnitStrc* pSocketedItem = INVENTORY_UnitIsItem(pSocketed);
+		if (!pSocketedItem || (!bDontIgnoreInputItem && pSocketedItem == pSetItem))
+		{
+			continue;
+		}
+
+		D2ItemDataStrc* pSocketedItemData = pSocketedItem->pItemData;
+		if (!pSocketedItemData || pSocketedItemData->dwQualityNo != ITEMQUAL_SET || (pSocketedItemData->dwItemFlags & IFLAG_BROKEN))
+		{
+			continue;
+		}
+
+		if (D2SetItemsTxt* pSocketedSetItemsTxtRecord = DATATBLS_GetSetItemsTxtRecord(pSocketedItemData->dwFileIndex))
+		{
+			if (pSocketedSetItemsTxtRecord->nSetId == nSetId)
+			{
+				nSetItemMask |= 1 << LOBYTE(pSocketedSetItemsTxtRecord->nSetItems);
+			}
+		}
+	}
+
+	return nSetItemMask;
+}
+
 //D2Common.0x6FD9FB50 (#10836)
 //1.14d: 0x0062A370
+// Changed from the original: pieces socketed in the wearer's active equipped items count too (see ITEMS_IsActiveSocketSetHost), and an
+// item given as pPlayer stands for the unit wearing it.
 uint32_t __stdcall ITEMS_GetSetItemsMask(D2UnitStrc* pPlayer, D2UnitStrc* pSetItem, BOOL bDontIgnoreInputItem)
 {
+	if (pPlayer && pPlayer->dwUnitType == UNIT_ITEM)
+	{
+		pPlayer = ITEMS_GetWearerOfItem(pPlayer);
+	}
+
 	if (!pPlayer || !pPlayer->pInventory || ITEMS_GetItemQuality(pSetItem) != ITEMQUAL_SET)
 	{
 		return 0;
@@ -4633,6 +4756,12 @@ uint32_t __stdcall ITEMS_GetSetItemsMask(D2UnitStrc* pPlayer, D2UnitStrc* pSetIt
 						}
 					}
 				}
+			}
+
+			D2UnitStrc* pHost = INVENTORY_UnitIsItem(pEquippedItem);
+			if (pHost && ITEMS_IsActiveSocketSetHost(pPlayer, pHost))
+			{
+				nSetItemMask = ITEMS_AddSocketedSetItemsToMask(pHost, pSetItem, bDontIgnoreInputItem, pSetItemTxt->nSetId, nSetItemMask);
 			}
 		}
 	}
@@ -7758,11 +7887,97 @@ BOOL __fastcall sub_6FDA4490(D2UnitStrc* pUnit, D2UnitStrc* pItem, int a3)
 	return FALSE;
 }
 
+// Socketable set items (not in the original game): turns the ITEMSET states of a socketed set item on or off by the pieces counted.
+// With no piece counted every state is turned off; sub_6FDA4380 would index before gnItemSetStates for an add func 2 item there.
+static void ITEMS_UpdateSocketedSetItemPartialStates(D2UnitStrc* pItem, uint32_t nSetItemMask)
+{
+	if (nSetItemMask)
+	{
+		sub_6FDA4380(pItem, nSetItemMask);
+		return;
+	}
+
+	D2SetItemsTxt* pSetItemsTxt = ITEMS_GetSetItemsTxtRecordFromItem(pItem);
+	if (!pSetItemsTxt || !pSetItemsTxt->nAddFunc)
+	{
+		return;
+	}
+
+	for (int i = 0; i < (int)ARRAY_SIZE(gnItemSetStates); ++i)
+	{
+		D2Common_10574(pItem, gnItemSetStates[i], TRUE);
+	}
+}
+
+// Socketable set items (not in the original game): ITEMS_UpdateSets for a set item socketed in pHost. pUnit is the wearer, or the host
+// itself (when the socketed item's stats are applied to it), in which case the wearer is the unit holding the host.
+//  bRemove (a3) 0   the item's partial states follow the pieces counted; while the host is active, the wearer's stat list of the set is
+//                   built, or rebuilt from every piece counted
+//  bRemove (a3) 1   the partial states are turned off when a4 is set, and the wearer's stat list of the set is freed; whoever removes calls
+//                   the refresh that rebuilds it from the pieces left, as for set items worn on the body
+static BOOL ITEMS_UpdateSocketedSetItem(D2UnitStrc* pUnit, D2UnitStrc* pHost, D2UnitStrc* pItem, int a3, int a4)
+{
+	D2UnitStrc* pWearer = pUnit;
+	if (pWearer->dwUnitType == UNIT_ITEM)
+	{
+		pWearer = ITEMS_GetWearerOfItem(pHost);
+	}
+
+	const BOOL bActive = pWearer && ITEMS_IsActiveSocketSetHost(pWearer, pHost);
+
+	uint32_t nSetItemMask = 0;
+	if (bActive && !a3)
+	{
+		nSetItemMask = ITEMS_GetSetItemsMask(pWearer, pItem, TRUE);
+	}
+
+	if (a4 || !a3)
+	{
+		ITEMS_UpdateSocketedSetItemPartialStates(pItem, nSetItemMask);
+	}
+
+	if (pWearer)
+	{
+		if (a3)
+		{
+			sub_6FDA4490(pWearer, pItem, 1);
+		}
+		else if (bActive)
+		{
+			sub_6FDA4490(pWearer, pItem, 0);
+		}
+	}
+
+	return TRUE;
+}
+
 //D2Common.0x6FDA4640 (#10866)
 //1.14d: 0x00663CC0
+// Changed from the original: a socketed set item is handled by ITEMS_UpdateSocketedSetItem, and updating an item worn by pUnit also updates
+// the set items socketed in it.
 BOOL __stdcall ITEMS_UpdateSets(D2UnitStrc* pUnit, D2UnitStrc* pItem, int a3, int a4)
 {
 	unsigned int nSetItemMask = 0;
+
+	if (pUnit && pItem && pItem->dwUnitType == UNIT_ITEM && ITEMS_GetItemQuality(pItem) == ITEMQUAL_SET)
+	{
+		if (D2UnitStrc* pHost = ITEMS_GetSocketHost(pItem))
+		{
+			return ITEMS_UpdateSocketedSetItem(pUnit, pHost, pItem, a3, a4);
+		}
+	}
+
+	if (pUnit && pItem && pItem->dwUnitType == UNIT_ITEM && pUnit->dwUnitType != UNIT_ITEM && pItem->pInventory)
+	{
+		for (D2UnitStrc* pSocketed = INVENTORY_GetFirstItem(pItem->pInventory); pSocketed; pSocketed = INVENTORY_GetNextItem(pSocketed))
+		{
+			D2UnitStrc* pSocketedItem = INVENTORY_UnitIsItem(pSocketed);
+			if (pSocketedItem && ITEMS_GetItemQuality(pSocketedItem) == ITEMQUAL_SET)
+			{
+				ITEMS_UpdateSocketedSetItem(pUnit, pItem, pSocketedItem, a3, a4);
+			}
+		}
+	}
 
 	if (pUnit && pItem && pItem->dwUnitType == UNIT_ITEM && pUnit->pInventory)
 	{

@@ -4,7 +4,7 @@
 # test executables for each library, it is suggested not to put tests directly in the libraries (even though doctest advocates this usage)
 # Creating multiple executables is of course not mandatory, and one could use the same executable with various command lines to filter what tests to run.
 
-add_executable(D2CommonTests D2CommonTests.cpp D2CommonTestDefines.h)
+add_executable(D2CommonTests D2CommonTests.cpp D2SocketedSetItemsTests.cpp D2CommonTestDefines.h)
 
 if(D2MOO_ORDINALS_VERSION STREQUAL "1.10f")
   # DataTbls

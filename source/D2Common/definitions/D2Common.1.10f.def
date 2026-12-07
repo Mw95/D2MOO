@@ -1308,3 +1308,6 @@ EXPORTS
 	STATLIST_GetFullStatsCountFromUnit									@11305
 	INVENTORY_GetBackPackItemByCode										@11306
 	UNITS_IsObjectInInteractRange										@11307
+	ITEMS_GetSocketHost												@11308
+	ITEMS_IsActiveSocketSetHost										@11309
+	ITEMS_HasSocketedSetItems											@11310

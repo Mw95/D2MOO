@@ -527,6 +527,13 @@ D2COMMON_DLL_DECL BOOL __stdcall ITEMS_AreStackablesEqual(D2UnitStrc* pItem1, D2
 D2COMMON_DLL_DECL BOOL __stdcall ITEMS_CanItemBeUsedForThrowSkill(D2UnitStrc* pItem);
 //D2Common.0x6FD9FB40 (#11079)
 D2COMMON_DLL_DECL int __stdcall D2COMMON_11079_Return0(int a1, int a2);
+// Socketable set items (not in the original game): the item a socketed item sits in, or NULL
+D2COMMON_DLL_DECL D2UnitStrc* __stdcall ITEMS_GetSocketHost(D2UnitStrc* pItem);
+// Socketable set items (not in the original game): TRUE when pHost is equipped by pWearer, off the weapon-switch slots, neither broken nor
+// IFLAG_NOEQUIP, so that the set items socketed in it count toward their sets
+D2COMMON_DLL_DECL BOOL __stdcall ITEMS_IsActiveSocketSetHost(D2UnitStrc* pWearer, D2UnitStrc* pHost);
+// Socketable set items (not in the original game): TRUE when an item holds a set item in its sockets
+D2COMMON_DLL_DECL BOOL __stdcall ITEMS_HasSocketedSetItems(D2UnitStrc* pItem);
 //D2Common.0x6FD9FB50 (#10836)
 D2COMMON_DLL_DECL uint32_t __stdcall ITEMS_GetSetItemsMask(D2UnitStrc* pPlayer, D2UnitStrc* pSetItem, BOOL bDontIgnoreInputItem);
 //D2Common.0x6FD9FD80 (#10838)

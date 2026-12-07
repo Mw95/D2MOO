@@ -533,7 +533,8 @@ void __fastcall D2GAME_ITEMS_UpdateItemStatlist_6FC42310(D2GameStrc* pGame, D2Un
     }
     else
     {
-        if (ITEMS_GetItemQuality(pItem) == ITEMQUAL_SET)
+        // Socketable set items (not in the original game): an item holding set items in its sockets updates them too
+        if (ITEMS_GetItemQuality(pItem) == ITEMQUAL_SET || ITEMS_HasSocketedSetItems(pItem))
         {
             ITEMS_UpdateSets(pUnit, pItem, 0, 0);
         }
@@ -586,7 +587,8 @@ void __fastcall D2GAME_ITEMS_UpdateTransferredProperties_6FC424E0(D2GameStrc* pG
         return;
     }
 
-    if (ITEMS_GetItemQuality(pItem) == ITEMQUAL_SET)
+    // Socketable set items (not in the original game): an item holding set items in its sockets removes theirs too
+    if (ITEMS_GetItemQuality(pItem) == ITEMQUAL_SET || ITEMS_HasSocketedSetItems(pItem))
     {
         ITEMS_UpdateSets(pTarget, pItem, 1, 0);
     }
@@ -2123,6 +2125,15 @@ void __fastcall D2GAME_ITEMS_UpdateInventoryItems_6FC44A90(D2GameStrc* pGame, D2
         {
             D2GAME_ITEMS_UpdateTransferredProperties_6FC424E0(pGame, pBodyLocItem, pUnit, 1, 1);
             D2GAME_ITEMS_UpdateItemStatlist_6FC42310(pGame, pBodyLocItem, pUnit, 1);
+        }
+        // Socketable set items (not in the original game): the set items socketed in an equipped item that is not itself a set item are
+        // rebuilt from every piece now counted (a set item host was rebuilt above, its sockets with it)
+        else if (pBodyLocItem
+            && ITEMS_HasSocketedSetItems(pBodyLocItem)
+            && !ITEMS_CheckItemFlag(pBodyLocItem, IFLAG_BROKEN, __LINE__, __FILE__)
+            && !ITEMS_CheckItemFlag(pBodyLocItem, IFLAG_NOEQUIP, __LINE__, __FILE__))
+        {
+            ITEMS_UpdateSets(pUnit, pBodyLocItem, 0, 0);
         }
     }
 
@@ -4757,6 +4768,13 @@ int32_t __fastcall D2GAME_ITEMSOCKET_PlaceItem_6FC497E0(D2GameStrc* pGame, D2Uni
             UNITS_RefreshInventory(pUnit, 1);
             INVENTORY_AddItemToCommandQueue(pUnit->pInventory, pItem);
         }
+    }
+
+    // Socketable set items (not in the original game): a set item socketed into an equipped item is a new piece of its set, so every set
+    // the wearer has on is counted again
+    if (pUnit && ITEMS_GetItemQuality(pSocketFiller) == ITEMQUAL_SET && ITEMS_IsActiveSocketSetHost(pUnit, pItem))
+    {
+        D2GAME_ITEMS_UpdateInventoryItems_6FC44A90(pGame, pUnit, 0);
     }
 
     return 1;
