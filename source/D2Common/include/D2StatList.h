@@ -370,6 +370,8 @@ enum D2C_ItemStats
 	STAT_QUESTITEMDIFFICULTY,
 	STAT_PASSIVE_MAG_MASTERY,
 	STAT_PASSIVE_MAG_PIERCE,
+	// feature/rorg (not in the original game): set bonuses need this many fewer pieces. Needs a matching row (359) in ItemStatCost.txt.
+	STAT_ITEM_SETITEMS_REDUCTION,
 };
 
 enum D2C_PropertyModes

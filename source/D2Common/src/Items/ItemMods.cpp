@@ -2622,13 +2622,8 @@ BOOL __stdcall ITEMMODS_UpdateRuneword(D2UnitStrc* pUnit, D2UnitStrc* pItem, int
 //1.14d: 0x00660120
 void __fastcall ITEMMODS_UpdateFullSetBoni(D2UnitStrc* pUnit, D2UnitStrc* pItem, int nState)
 {
-	//1.10f: D2Common.0x6FDD14A8
-	//1.14d: 0x006EDA40
-	static const int dword_6FDD14A8[] =
-	{
-		0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5,
-		1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5, 2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6,
-	};
+	// feature/rorg: the population-count table that was here (1.10f: D2Common.0x6FDD14A8, 1.14d: 0x006EDA40) is now read
+	// through ITEMS_GetEffectiveSetItemCount, from its copy gnSetMaskToBonusMappingTable in Items.cpp.
 
 	D2SetItemsTxt* pSetItemsTxtRecord = NULL;
 	D2SetsTxt* pSetsTxtRecord = NULL;
@@ -2649,21 +2644,19 @@ void __fastcall ITEMMODS_UpdateFullSetBoni(D2UnitStrc* pUnit, D2UnitStrc* pItem,
 				if (pSetsTxtRecord)
 				{
 					nSetItemsMask = ITEMS_GetSetItemsMask(pUnit, pItem, 1);
-					if (nSetItemsMask < 0x40)
+					// feature/rorg: the count includes pUnit's STAT_ITEM_SETITEMS_REDUCTION; without it this is the population
+					// count of nSetItemsMask (0 for a mask of 0x40 or more), as before
+					nItems = ITEMS_GetEffectiveSetItemCount(pUnit, pItem, nSetItemsMask);
+
+					// feature/rorg: the partial bonuses (pBoni2..pBoni5, two properties per count) stop one short of the set's
+					// size. The cap goes to its own variable: capping nItems itself left the full-set test below never true.
+					int nPartialItems = nItems;
+					if (nPartialItems >= pSetsTxtRecord->nSetItems - 1)
 					{
-						nItems = dword_6FDD14A8[nSetItemsMask];
-					}
-					else
-					{
-						nItems = 0;
+						nPartialItems = pSetsTxtRecord->nSetItems - 1;
 					}
 
-					if (nItems >= pSetsTxtRecord->nSetItems - 1)
-					{
-						nItems = pSetsTxtRecord->nSetItems - 1;
-					}
-
-					for (int i = 0; i < 2 * (nItems - 1); ++i)
+					for (int i = 0; i < 2 * (nPartialItems - 1); ++i)
 					{
 						pProperty = &pSetsTxtRecord->pBoni2[i];
 

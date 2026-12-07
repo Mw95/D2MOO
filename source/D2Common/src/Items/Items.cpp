@@ -7609,10 +7609,55 @@ int gnSetMaskToBonusMappingTable[] =
 	2, 3, 3, 4, 3, 4, 4, 5, 3, 4, 4, 5, 4, 5, 5, 6
 };
 
+// feature/rorg (not in the original game)
+// The pieces of pSetItem's set that count for set bonuses. Without STAT_ITEM_SETITEMS_REDUCTION on pUnit this is the population
+// count of nSetItemMask, as the original computes it. With it, the count is raised by the stat's value (several sources add up),
+// but only once at least two real pieces are worn -- one piece alone never activates a set bonus -- and never past the set's size,
+// so the full-set bonus is the most it can reach.
+int __fastcall ITEMS_GetEffectiveSetItemCount(D2UnitStrc* pUnit, D2UnitStrc* pSetItem, unsigned int nSetItemMask)
+{
+	int nItems = nSetItemMask < ARRAY_SIZE(gnSetMaskToBonusMappingTable) ? gnSetMaskToBonusMappingTable[nSetItemMask] : 0;
+
+	// No ItemStatCost.txt row for the stat (unmodded data): the original count
+	if (!pUnit || nItems < 2 || STAT_ITEM_SETITEMS_REDUCTION >= sgptDataTables->nItemStatCostTxtRecordCount)
+	{
+		return nItems;
+	}
+
+	const int nReduction = STATLIST_UnitGetStatValue(pUnit, STAT_ITEM_SETITEMS_REDUCTION, 0);
+	if (nReduction <= 0)
+	{
+		return nItems;
+	}
+
+	nItems += nReduction;
+
+	if (D2SetItemsTxt* pSetItemsTxtRecord = ITEMS_GetSetItemsTxtRecordFromItem(pSetItem))
+	{
+		if (pSetItemsTxtRecord->nSetId >= 0 && pSetItemsTxtRecord->nSetId < sgptDataTables->nSetsTxtRecordCount)
+		{
+			const int nSetSize = sgptDataTables->pSetsTxt[pSetItemsTxtRecord->nSetId].nSetItems;
+			if (nItems > nSetSize)
+			{
+				nItems = nSetSize;
+			}
+		}
+	}
+
+	return nItems;
+}
+
 //D2Common.0x6FDA4380
 //TODO: Find a name
 //1.14d: 0x00663A20
 BOOL __fastcall sub_6FDA4380(D2UnitStrc* pItem, unsigned int nSetItemMask)
+{
+	// feature/rorg: the body moved to ITEMS_UpdateSetItemBonusStates; without a wearer it computes what the original does
+	return ITEMS_UpdateSetItemBonusStates(nullptr, pItem, nSetItemMask);
+}
+
+// feature/rorg: sub_6FDA4380 with the wearer, for ITEMS_GetEffectiveSetItemCount
+BOOL __fastcall ITEMS_UpdateSetItemBonusStates(D2UnitStrc* pUnit, D2UnitStrc* pItem, unsigned int nSetItemMask)
 {
 	D2SetItemsTxt* pSetItemsTxt = NULL;
 	int nSetItems = 0;
@@ -7659,7 +7704,8 @@ BOOL __fastcall sub_6FDA4380(D2UnitStrc* pItem, unsigned int nSetItemMask)
 	}
 	else if (pSetItemsTxt->nAddFunc == 2)
 	{
-		nBonuses = nSetItemMask < ARRAY_SIZE(gnSetMaskToBonusMappingTable) ? gnSetMaskToBonusMappingTable[nSetItemMask] : 0;
+		// feature/rorg: the count includes the wearer's STAT_ITEM_SETITEMS_REDUCTION (unchanged without a wearer)
+		nBonuses = ITEMS_GetEffectiveSetItemCount(pUnit, pItem, nSetItemMask);
 
 		for (int i = 0; i < nBonuses - 1; ++i)
 		{
@@ -7671,7 +7717,8 @@ BOOL __fastcall sub_6FDA4380(D2UnitStrc* pItem, unsigned int nSetItemMask)
 			return TRUE;
 		}
 
-		for(int i = nBonuses - 1; i < 6; ++i)
+		// feature/rorg: starts at 0, not -1, when no piece is worn: the original reads the int before gnItemSetStates there
+		for(int i = nBonuses > 0 ? nBonuses - 1 : 0; i < 6; ++i)
 		{
 			D2Common_10574(pItem, gnItemSetStates[i], TRUE);
 		}
@@ -7773,7 +7820,7 @@ BOOL __stdcall ITEMS_UpdateSets(D2UnitStrc* pUnit, D2UnitStrc* pItem, int a3, in
 
 		if (a4 || !a3)
 		{
-			sub_6FDA4380(pItem, nSetItemMask);
+			ITEMS_UpdateSetItemBonusStates(pUnit, pItem, nSetItemMask); // feature/rorg: was sub_6FDA4380(pItem, nSetItemMask)
 		}
 
 		sub_6FDA4490(pUnit, pItem, a3);

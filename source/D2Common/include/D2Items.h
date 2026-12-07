@@ -579,6 +579,11 @@ D2ItemStatCostTxt* __fastcall ITEMS_GetItemStatCostTxtRecord(int nStatId);
 D2COMMON_DLL_DECL int __stdcall ITEMS_GetNoOfSetItemsFromItem(D2UnitStrc* pItem);
 //D2Common.0x6FDA4380
 BOOL __fastcall sub_6FDA4380(D2UnitStrc* pItem, unsigned int nSetItemMask);
+// feature/rorg: sub_6FDA4380 with the wearer, so the set count can include STAT_ITEM_SETITEMS_REDUCTION (pUnit may be NULL)
+BOOL __fastcall ITEMS_UpdateSetItemBonusStates(D2UnitStrc* pUnit, D2UnitStrc* pItem, unsigned int nSetItemMask);
+// feature/rorg: the number of pieces of pSetItem's set that count for set bonuses: the pieces in nSetItemMask, plus pUnit's
+// STAT_ITEM_SETITEMS_REDUCTION once at least two real pieces are worn, at most the set's size
+int __fastcall ITEMS_GetEffectiveSetItemCount(D2UnitStrc* pUnit, D2UnitStrc* pSetItem, unsigned int nSetItemMask);
 //D2Common.0x6FDA4490
 BOOL __fastcall sub_6FDA4490(D2UnitStrc* pUnit, D2UnitStrc* pItem, int a3);
 //D2Common.0x6FDA4640 (#10866)

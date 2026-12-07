@@ -907,7 +907,7 @@ static PatchAction patchActions[GetOrdinalCount()] = {
     PatchAction::Ignore,                         /*C*/ //; ------------------------UNUSED------------------------               @10863
     PatchAction::Ignore,                         /*C*/ //; ------------------------UNUSED------------------------               @10864
     PatchAction::FunctionReplacePatchByOriginal,       //   ITEMMODS_ApplyEthereality                                           @10865
-    PatchAction::FunctionReplacePatchByOriginal,       //   ITEMS_UpdateSets                                                    @10866
+    PatchAction::FunctionReplaceOriginalByPatch,       //   ITEMS_UpdateSets (feature/rorg)                                     @10866
     PatchAction::FunctionReplacePatchByOriginal,       //   ITEMMODS_UpdateRuneword                                             @10867
     PatchAction::FunctionReplacePatchByOriginal,       //   ITEMMODS_AddCraftPropertyList                                       @10868
     PatchAction::Ignore,                         /*C*/ //; ------------------------UNUSED------------------------               @10870
