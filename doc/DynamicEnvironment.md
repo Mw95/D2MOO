@@ -153,6 +153,10 @@ The server sends 0x2D to a client when the client's level, or that level's profi
 
 Nothing has been built with MSVC or run in game.
 
+- The client must run D2MOO's D2Net.dll, not the original. The original's size table has 0 for 0x2D and 0x2E, and the client splits and
+  checks every server packet with it. D2Client (branch `levels/plan-2`) handles both packets; an original D2Client ignores 0x2D and 0x2E,
+  but only once D2Net knows their sizes.
+
 - States.txt row 111 needs no special columns: the server sends the state's stat list to the client like any other state. A mod may
   want to give the state an icon or a description.
 - The stock stats rely on itemstatcost.txt's send columns for the client to predict the slower movement.
