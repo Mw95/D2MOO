@@ -105,3 +105,6 @@ D2COMMON_DLL_DECL void __stdcall ENVIRONMENT_SetNextTimeRate(D2DrlgActStrc* pAct
 D2COMMON_DLL_DECL void __stdcall ENVIRONMENT_TaintedSunBegin(D2DrlgActStrc* pAct);
 //D2Common.0x6FD8E1E0 (#10937)
 D2COMMON_DLL_DECL void __stdcall ENVIRONMENT_TaintedSunEnd(D2DrlgActStrc* pAct);
+
+// DYNENV: monster population of the act's current day/night cycle in percent (EnvCycles.txt MonDensity; 100 = unchanged).
+D2COMMON_DLL_DECL int __stdcall ENVIRONMENT_GetMonsterDensityFromAct(D2DrlgActStrc* pAct);

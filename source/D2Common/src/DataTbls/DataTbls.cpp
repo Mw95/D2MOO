@@ -6,6 +6,7 @@
 #include <D2Lang.h>
 
 #include "D2DataTbls.h"
+#include "DataTbls/EnvTbls.h"
 #include "D2States.h"
 #include "Units/Units.h"
 
@@ -826,6 +827,7 @@ void __stdcall DATATBLS_UnloadAllBins()
 	DATATBLS_UnloadCharTemplateTxt();
 	//D2COMMON_10916_Return();
 	DATATBLS_UnloadBin(sgptDataTables->pDifficultyLevelsTxt);
+	ENVTBLS_Unload(); // DYNENV
 }
 
 //D2Common.0x6FD504B0 (#10576)
@@ -903,6 +905,7 @@ void __stdcall DATATBLS_LoadAllTxts(HD2ARCHIVE hArchive, int a2, int a3)
 	//DATATBLS_10916_Return();
 	DATATBLS_LoadCubeMainTxt(hArchive);
 	DATATBLS_LoadDifficultyLevelsTxt(hArchive);
+	ENVTBLS_Load(hArchive); // DYNENV: EnvCycles.txt, EnvLevelLight.txt, Weather.txt, LevelEnv.txt
 	DATATBLS_UnloadSoundsTxt();
 }
 

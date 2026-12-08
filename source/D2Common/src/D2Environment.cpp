@@ -5,43 +5,14 @@
 #include "D2Dungeon.h"
 #include "D2Math.h"
 #include <DataTbls/LevelsIds.h>
+#include <DataTbls/EnvTbls.h>
 
 #define M_PI 3.14159265358979323846
 #define NUM_TIME_RATES 3
 
-//D2Common.0x6FDE21B8
-const D2EnvironmentCycleStrc gNormalEnvironmentCycle[NUM_ENVIRONMENT_CYCLES] =
-{
-	{ 320, ENVPERIOD_DAWN,  125, 144, 243, 0 }, // ENVCYCLE_SUNRISE
-	{ 340, ENVPERIOD_DAWN,  208, 184, 131, 0 }, // ENVCYCLE_MORNING
-	{   0, ENVPERIOD_DAY,   255, 255, 255, 0 }, // ENVCYCLE_NOON
-	{ 160, ENVPERIOD_DUSK,  255, 255, 255, 0 }, // ENVCYCLE_AFTERNOON
-	{ 180, ENVPERIOD_DUSK,  194, 152, 193, 0 }, // ENVCYCLE_SUNSET
-	{ 200, ENVPERIOD_NIGHT, 125, 144, 243, 0 }  // ENVCYCLE_NIGHT
-};
-
-//D2Common.0x6FDE2200
-const D2EnvironmentCycleStrc gAct4EnvironmentCycle[NUM_ENVIRONMENT_CYCLES] =
-{
-	{ 340, ENVPERIOD_DAWN,  243,  70, 243, 0 }, // ENVCYCLE_SUNRISE
-	{ 350, ENVPERIOD_DAWN,  208, 184, 131, 0 }, // ENVCYCLE_MORNING
-	{   0, ENVPERIOD_DAY,   255,  20,  20, 0 }, // ENVCYCLE_NOON
-	{ 180, ENVPERIOD_DUSK,  255, 255,  30, 0 }, // ENVCYCLE_AFTERNOON
-	{ 190, ENVPERIOD_DUSK,   20, 152, 193, 0 }, // ENVCYCLE_SUNSET
-	{ 200, ENVPERIOD_NIGHT, 125, 144, 243, 0 }  // ENVCYCLE_NIGHT
-};
-
-//D2Common.0x6FDE2248
-//The tainted sun quest eclipse
-const D2EnvironmentCycleStrc gEclipseEnvironmentCycle[NUM_ENVIRONMENT_CYCLES] =
-{
-	{ 300, ENVPERIOD_DAWN,  0, 30, 243, 0 }, // ENVCYCLE_SUNRISE
-	{   0, ENVPERIOD_DAY,   0, 30, 244, 0 }, // ENVCYCLE_MORNING
-	{  60, ENVPERIOD_DUSK,  0, 30, 243, 0 }, // ENVCYCLE_NOON
-	{ 120, ENVPERIOD_NIGHT, 0, 30, 243, 0 }, // ENVCYCLE_AFTERNOON
-	{ 180, ENVPERIOD_NIGHT, 0, 30, 244, 0 }, // ENVCYCLE_SUNSET
-	{ 240, ENVPERIOD_NIGHT, 0, 30, 243, 0 }	 // ENVCYCLE_NIGHT
-};
+// DYNENV: the original normal (D2Common.0x6FDE21B8), act 4 (0x6FDE2200) and eclipse (0x6FDE2248) cycle tables are now the sets of
+// EnvCycles.txt (see DataTbls/EnvTbls.h). Each set also gives the tick speed of every cycle, which replaces the hardcoded speeds of
+// ENVIRONMENT_UpdateTicks, and the transitions now always use the current set (the original mixed the normal and act 4 tables).
 
 //D2Common.0x6FDE2290
 const int gnTimeRates[4] =
@@ -51,20 +22,28 @@ const int gnTimeRates[4] =
 
 static const D2EnvironmentCycleStrc* ENVIRONMENT_GetCycle(int nCycle, int nAct, bool bEclipse)
 {
-	// Lectem's note: Checks are inconsitents between functions
-	// In most, the act check has priority, but sometimes the eclipse one has it.
-	// Eclipse seems to be only be triggered by the tainted sun quest, make sure it's the case.
-	if (nAct == ACT_IV)
+	return &ENVTBLS_GetCycleSet(nAct, bEclipse)->pCycles[nCycle];
+}
+
+// DYNENV: the act of the room's level, or, with no room, the act that owns the environment (the original used act I then).
+static int ENVIRONMENT_GetActNo(D2DrlgActStrc* pAct, int nLevelId)
+{
+	if (nLevelId || !pAct)
 	{
-		return &gAct4EnvironmentCycle[nCycle];
+		return DRLG_GetActNoFromLevelId(nLevelId);
 	}
-	else if (bEclipse)
+	return pAct->nAct;
+}
+
+// DYNENV: replaces the hardcoded Rocky Summit colour (245, 240, 255) with EnvLevelLight.txt's Red/Green/Blue.
+static void ENVIRONMENT_ApplyLevelLightColor(D2DrlgEnvironmentStrc* pEnvironment, int nLevelId, int nAct)
+{
+	const D2EnvLevelLightStrc* pLight = ENVTBLS_GetLevelLight(nLevelId, nAct);
+	if (pLight->bColor)
 	{
-		return &gEclipseEnvironmentCycle[nCycle];
-	}
-	else
-	{
-		return &gNormalEnvironmentCycle[nCycle];
+		pEnvironment->nRed = pLight->nRed;
+		pEnvironment->nGreen = pLight->nGreen;
+		pEnvironment->nBlue = pLight->nBlue;
 	}
 }
 
@@ -78,7 +57,7 @@ D2DrlgEnvironmentStrc* __fastcall ENVIRONMENT_AllocDrlgEnvironment(void* pMemPoo
 	pEnvironment->nCycleIndex = ENVCYCLE_NOON;
 	pEnvironment->nTimeRate = gnTimeRates[pEnvironment->nTimeRateIndex];
 
-	const D2EnvironmentCycleStrc* pEnvironmentCycle = &gNormalEnvironmentCycle[pEnvironment->nCycleIndex];
+	const D2EnvironmentCycleStrc* pEnvironmentCycle = ENVIRONMENT_GetCycle(pEnvironment->nCycleIndex, 0, false);
 
 	pEnvironment->nPeriodOfDay = pEnvironmentCycle->nPeriodOfDay;
 	pEnvironment->nTicks = pEnvironmentCycle->nTicksBegin * pEnvironment->nTimeRate;
@@ -97,49 +76,12 @@ D2DrlgEnvironmentStrc* __fastcall ENVIRONMENT_AllocDrlgEnvironment(void* pMemPoo
 //1.14d: 0x0061BB80
 void __fastcall ENVIRONMENT_UpdateLightIntensity(D2DrlgEnvironmentStrc* pEnvironment, int nLevelId, int nAct)
 {
+	// DYNENV: the per-level targets of act 4 and the Rocky Summit's fixed light come from EnvLevelLight.txt. The eclipse is checked
+	// first (the original checked act 4 first; the eclipse only happens in act 2).
+	const D2EnvLevelLightStrc* pLight = ENVTBLS_GetLevelLight(nLevelId, nAct);
 	int nTargetIntensity = 0;
 
-	if (nAct == ACT_IV)
-	{
-		switch (nLevelId)
-		{
-		case LEVEL_THEPANDEMONIUMFORTRESS:
-			nTargetIntensity = 128;
-			break;
-
-		case LEVEL_OUTERSTEPPES:
-			nTargetIntensity = 64;
-			break;
-
-		case LEVEL_PLAINSOFDESPAIR:
-			nTargetIntensity = 56;
-			break;
-
-		case LEVEL_CITYOFTHEDAMNED:
-			nTargetIntensity = 48;
-			break;
-
-		default:
-			nTargetIntensity = 16;
-			break;
-		}
-		// "lerp" towards nTargetIntensity
-		if (pEnvironment->nIntensity < nTargetIntensity)
-		{
-			++pEnvironment->nIntensity;
-		}
-
-		if (pEnvironment->nIntensity > nTargetIntensity)
-		{
-			--pEnvironment->nIntensity;
-		}
-
-		if (!pEnvironment->nIntensity)
-		{
-			pEnvironment->nIntensity = nTargetIntensity;
-		}
-	}
-	else if (pEnvironment->bEclipse)
+	if (pEnvironment->bEclipse)
 	{
 		// Quickly "lerp" towards eclipse light intensity
 		const int nEclipseLightIntensity = 32;
@@ -153,9 +95,31 @@ void __fastcall ENVIRONMENT_UpdateLightIntensity(D2DrlgEnvironmentStrc* pEnviron
 			pEnvironment->nIntensity = nEclipseLightIntensity;
 		}
 	}
-	else if (nLevelId == LEVEL_ROCKYSUMMIT)
+	else if (pLight->nIntensity > 0)
 	{
-		pEnvironment->nIntensity = 200;
+		nTargetIntensity = pLight->nIntensity;
+		if (pLight->bLerp)
+		{
+			// "lerp" towards nTargetIntensity
+			if (pEnvironment->nIntensity < nTargetIntensity)
+			{
+				++pEnvironment->nIntensity;
+			}
+
+			if (pEnvironment->nIntensity > nTargetIntensity)
+			{
+				--pEnvironment->nIntensity;
+			}
+
+			if (!pEnvironment->nIntensity)
+			{
+				pEnvironment->nIntensity = nTargetIntensity;
+			}
+		}
+		else
+		{
+			pEnvironment->nIntensity = nTargetIntensity;
+		}
 	}
 	else
 	{
@@ -172,14 +136,7 @@ void __fastcall ENVIRONMENT_UpdateLightIntensity(D2DrlgEnvironmentStrc* pEnviron
 		pEnvironment->fLast = 0.0f;
 		pEnvironment->nIntensity = (int32_t)(int64_t)((pEnvironment->fSin * 128.0) + 128.0 + 0.5); // NOLINT(bugprone-incorrect-roundings)
 
-		if (nAct == ACT_V)
-		{
-			nTargetIntensity = 170;
-		}
-		else
-		{
-			nTargetIntensity = 255;
-		}
+		nTargetIntensity = pLight->nMaxIntensity;
 
 		pEnvironment->nIntensity = D2Clamp(pEnvironment->nIntensity, 0, nTargetIntensity);
 	}
@@ -202,7 +159,9 @@ void __fastcall ENVIRONMENT_UpdateLightColor(D2DrlgEnvironmentStrc* pEnvironment
 	const D2EnvironmentCycleStrc* pCurrEnvironmentCycle = ENVIRONMENT_GetCycle(nCycleIndex, nAct, pEnvironment->bEclipse);
 	const D2EnvironmentCycleStrc* pNextEnvironmentCycle = ENVIRONMENT_GetCycle(nNextCycleIndex, nAct, pEnvironment->bEclipse);
 	
-	const double dLerpRatio = (double)(pEnvironment->nTicks - pEnvironment->nTimeRate * pCurrEnvironmentCycle->nTicksBegin) / (double)(pEnvironment->nTimeRate * (pNextEnvironmentCycle->nTicksBegin - pCurrEnvironmentCycle->nTicksBegin));
+	// DYNENV: two cycles of a set may now begin on the same tick.
+	const int nSpan = pEnvironment->nTimeRate * (pNextEnvironmentCycle->nTicksBegin - pCurrEnvironmentCycle->nTicksBegin);
+	const double dLerpRatio = nSpan ? (double)(pEnvironment->nTicks - pEnvironment->nTimeRate * pCurrEnvironmentCycle->nTicksBegin) / (double)nSpan : 0.0;
 
 	pEnvironment->nRed   = LerpLightColor(pCurrEnvironmentCycle->nRed,   pNextEnvironmentCycle->nRed,   dLerpRatio);
 	pEnvironment->nGreen = LerpLightColor(pCurrEnvironmentCycle->nGreen, pNextEnvironmentCycle->nGreen, dLerpRatio);
@@ -223,19 +182,13 @@ BOOL __stdcall ENVIRONMENT_UpdatePeriodOfDay(D2DrlgActStrc* pAct, D2ActiveRoomSt
 
 	const int nPreviousPeriodOfDay = pEnvironment->nPeriodOfDay;
 	const int nLevelId = pRoom ? DUNGEON_GetLevelIdFromRoom(pRoom) : 0;
-	const int nActNo = DRLG_GetActNoFromLevelId(nLevelId);
+	const int nActNo = ENVIRONMENT_GetActNo(pAct, nLevelId);
 
 	ENVIRONMENT_UpdateTicks(pEnvironment, nActNo);
 
 	ENVIRONMENT_UpdateLightIntensity(pEnvironment, nLevelId, nActNo);
 	ENVIRONMENT_UpdateLightColor(pEnvironment, nActNo);
-
-	if (nLevelId == LEVEL_ROCKYSUMMIT)
-	{
-		pEnvironment->nRed = 245;
-		pEnvironment->nGreen = 240;
-		pEnvironment->nBlue = 255;
-	}
+	ENVIRONMENT_ApplyLevelLightColor(pEnvironment, nLevelId, nActNo);
 
 	return nPreviousPeriodOfDay != pEnvironment->nPeriodOfDay;
 }
@@ -244,25 +197,11 @@ BOOL __stdcall ENVIRONMENT_UpdatePeriodOfDay(D2DrlgActStrc* pAct, D2ActiveRoomSt
 //1.14d: 0x0061BEE0
 void __fastcall ENVIRONMENT_UpdateTicks(D2DrlgEnvironmentStrc* pEnvironment, int nActNo)
 {
-	
-	++pEnvironment->nTicks;
+	// DYNENV: the speed of each cycle comes from its set. The original added 1 tick, 2 at night, 10 at night in act 3 and 16 in act 4,
+	// and 1 during the eclipse; the stock EnvCycles.txt keeps these values.
+	const D2EnvCycleSetStrc* pSet = ENVTBLS_GetCycleSet(nActNo, pEnvironment->bEclipse);
 
-	if (!pEnvironment->bEclipse)
-	{
-		if (nActNo == ACT_IV)
-		{
-			pEnvironment->nTicks += 15;
-		}
-		else if (gNormalEnvironmentCycle[pEnvironment->nCycleIndex].nPeriodOfDay == ENVPERIOD_NIGHT)
-		{
-			++pEnvironment->nTicks;
-
-			if (nActNo == ACT_III)
-			{
-				pEnvironment->nTicks += 8;
-			}
-		}
-	}
+	pEnvironment->nTicks += pSet->nTickSpeed[pEnvironment->nCycleIndex];
 
 	// Should probably be pEnvironment->nTicks %= 360 * pEnvironment->nTimeRate;
 	if (pEnvironment->nTicks >= ENV_FULL_CIRCLE_DEGREES * pEnvironment->nTimeRate)
@@ -271,39 +210,13 @@ void __fastcall ENVIRONMENT_UpdateTicks(D2DrlgEnvironmentStrc* pEnvironment, int
 	}
 
 	const int nNextEnvCycle = (pEnvironment->nCycleIndex + 1) % NUM_ENVIRONMENT_CYCLES;
-	const D2EnvironmentCycleStrc* pNextEnvCycle = nullptr;
-	if (pEnvironment->bEclipse)
-	{
-		if (nActNo == ACT_IV)
-		{
-			pNextEnvCycle = &gAct4EnvironmentCycle[nNextEnvCycle];
-		}
-		else
-		{
-			pNextEnvCycle = &gEclipseEnvironmentCycle[nNextEnvCycle];
-		}
-	}
-	else
-	{
-		pNextEnvCycle = &gNormalEnvironmentCycle[nNextEnvCycle];
-	}
+	const D2EnvironmentCycleStrc* pNextEnvCycle = &pSet->pCycles[nNextEnvCycle];
 
 	if (pEnvironment->nTicks > pEnvironment->nTimeRate * pNextEnvCycle->nTicksBegin)
 	{
 		pEnvironment->nCycleIndex = nNextEnvCycle;
-
-		// Lectem's note: Missing act 4...
-		// Should be using pNextEnvCycle
-		if (pEnvironment->bEclipse)
-		{
-			pEnvironment->nPeriodOfDay = gEclipseEnvironmentCycle[pEnvironment->nCycleIndex].nPeriodOfDay;
-			pEnvironment->nTicks = pEnvironment->nTimeRate * gEclipseEnvironmentCycle[pEnvironment->nCycleIndex].nTicksBegin;
-		}
-		else
-		{
-			pEnvironment->nPeriodOfDay = gNormalEnvironmentCycle[pEnvironment->nCycleIndex].nPeriodOfDay;
-			pEnvironment->nTicks = pEnvironment->nTimeRate * gNormalEnvironmentCycle[pEnvironment->nCycleIndex].nTicksBegin;
-		}
+		pEnvironment->nPeriodOfDay = pNextEnvCycle->nPeriodOfDay;
+		pEnvironment->nTicks = pEnvironment->nTimeRate * pNextEnvCycle->nTicksBegin;
 	}
 }
 
@@ -415,32 +328,18 @@ void __stdcall ENVIRONMENT_NextEnvCycle(D2DrlgActStrc* pAct, D2ActiveRoomStrc* p
 	
 	pEnvironment->nCycleIndex = (pEnvironment->nCycleIndex + 1) % NUM_ENVIRONMENT_CYCLES;
 
-	// Lectem's note: missing act4 again
-	const D2EnvironmentCycleStrc* pEnvironmentCycle = NULL;
-	if (pEnvironment->bEclipse)
-	{
-		pEnvironmentCycle = &gEclipseEnvironmentCycle[pEnvironment->nCycleIndex];
-	}
-	else
-	{
-		pEnvironmentCycle = &gNormalEnvironmentCycle[pEnvironment->nCycleIndex];
-	}
+	const int nLevelId = pRoom ? DUNGEON_GetLevelIdFromRoom(pRoom) : 0;
+	const int nActNo = ENVIRONMENT_GetActNo(pAct, nLevelId);
+
+	// DYNENV: the set of the room's act (the original never used the act 4 table here).
+	const D2EnvironmentCycleStrc* pEnvironmentCycle = ENVIRONMENT_GetCycle(pEnvironment->nCycleIndex, nActNo, pEnvironment->bEclipse);
 
 	pEnvironment->nPeriodOfDay = pEnvironmentCycle->nPeriodOfDay;
 	pEnvironment->nTicks = pEnvironmentCycle->nTicksBegin * pEnvironment->nTimeRate;
 
-	const int nLevelId = pRoom ? DUNGEON_GetLevelIdFromRoom(pRoom) : 0;
-	const int nActNo = DRLG_GetActNoFromLevelId(nLevelId);
-
 	ENVIRONMENT_UpdateLightIntensity(pEnvironment, nLevelId, nActNo);
 	ENVIRONMENT_UpdateLightColor(pEnvironment, nActNo);
-
-	if (nLevelId == LEVEL_ROCKYSUMMIT)
-	{
-		pEnvironment->nRed = 245;
-		pEnvironment->nGreen = 240;
-		pEnvironment->nBlue = 255;
-	}
+	ENVIRONMENT_ApplyLevelLightColor(pEnvironment, nLevelId, nActNo);
 }
 
 //D2Common.0x6FD8DF30 (#10930)
@@ -467,42 +366,22 @@ void __stdcall ENVIRONMENT_InitializeEnvironment(D2DrlgActStrc* pAct, D2ActiveRo
 	pEnvironment->nCycleIndex = nIndex;
 	pEnvironment->nTicks = nTicks;
 
-	// Lectem's note: missing act4 again
-	const D2EnvironmentCycleStrc* pEnvironmentCycle = NULL;
-	if (bEclipse)
-	{
-		pEnvironmentCycle = &gEclipseEnvironmentCycle[nIndex];
-	}
-	else
-	{
-		pEnvironmentCycle = &gNormalEnvironmentCycle[nIndex];
-	}
-
-	pEnvironment->nPeriodOfDay = pEnvironmentCycle->nPeriodOfDay;
-
 	const int nLevelId = pRoom ? DUNGEON_GetLevelIdFromRoom(pRoom) : 0;
-	const int nAct = DRLG_GetActNoFromLevelId(nLevelId);
+	const int nAct = ENVIRONMENT_GetActNo(pAct, nLevelId);
 
-	ENVIRONMENT_UpdateLightIntensity(pEnvironment, nLevelId, nAct);
-
-	// See ENVIRONMENT_GetCycle
+	// DYNENV: the set of the room's act (the original used only the normal and eclipse tables here), and the colour is always refreshed.
 	pEnvironment->bEclipse = bEclipse;
 
+	const D2EnvironmentCycleStrc* pEnvironmentCycle = ENVIRONMENT_GetCycle(nIndex, nAct, bEclipse);
+	pEnvironment->nPeriodOfDay = pEnvironmentCycle->nPeriodOfDay;
 	if (bEclipse)
 	{
-		pEnvironment->nPeriodOfDay = gEclipseEnvironmentCycle[pEnvironment->nCycleIndex].nPeriodOfDay;
-		pEnvironment->nTicks = gEclipseEnvironmentCycle[pEnvironment->nCycleIndex].nTicksBegin * pEnvironment->nTimeRate;
-
-		ENVIRONMENT_UpdateLightIntensity(pEnvironment, nLevelId, nAct);
-		ENVIRONMENT_UpdateLightColor(pEnvironment, nAct);
+		pEnvironment->nTicks = pEnvironmentCycle->nTicksBegin * pEnvironment->nTimeRate;
 	}
 
-	if (nLevelId == LEVEL_ROCKYSUMMIT)
-	{
-		pEnvironment->nRed = 245;
-		pEnvironment->nGreen = 240;
-		pEnvironment->nBlue = 255;
-	}
+	ENVIRONMENT_UpdateLightIntensity(pEnvironment, nLevelId, nAct);
+	ENVIRONMENT_UpdateLightColor(pEnvironment, nAct);
+	ENVIRONMENT_ApplyLevelLightColor(pEnvironment, nLevelId, nAct);
 }
 
 //D2Common.0x6FD8E080 (#10931)
@@ -547,32 +426,18 @@ void __stdcall ENVIRONMENT_SetNextTimeRate(D2DrlgActStrc* pAct, D2ActiveRoomStrc
 
 	pEnvironment->nTimeRate = gnTimeRates[pEnvironment->nTimeRateIndex];
 
-	// Lectem's note: missing act4 again
-	const D2EnvironmentCycleStrc* pEnvironmentCycle = NULL;
-	if (pEnvironment->bEclipse)
-	{
-		pEnvironmentCycle = &gEclipseEnvironmentCycle[pEnvironment->nCycleIndex];
-	}
-	else
-	{
-		pEnvironmentCycle = &gNormalEnvironmentCycle[pEnvironment->nCycleIndex];
-	}
+	const int nLevelId = pRoom ? DUNGEON_GetLevelIdFromRoom(pRoom) : 0;
+	const int nActNo = ENVIRONMENT_GetActNo(pAct, nLevelId);
+
+	// DYNENV: the set of the room's act (the original never used the act 4 table here).
+	const D2EnvironmentCycleStrc* pEnvironmentCycle = ENVIRONMENT_GetCycle(pEnvironment->nCycleIndex, nActNo, pEnvironment->bEclipse);
 
 	pEnvironment->nPeriodOfDay = pEnvironmentCycle->nPeriodOfDay;
 	pEnvironment->nTicks = pEnvironment->nTimeRate * pEnvironmentCycle->nTicksBegin;
 
-	const int nLevelId = pRoom ? DUNGEON_GetLevelIdFromRoom(pRoom) : 0;
-	const int nActNo = DRLG_GetActNoFromLevelId(nLevelId);
-
 	ENVIRONMENT_UpdateLightIntensity(pEnvironment, nLevelId, nActNo);
 	ENVIRONMENT_UpdateLightColor(pEnvironment, nActNo);
-
-	if (nLevelId == LEVEL_ROCKYSUMMIT)
-	{
-		pEnvironment->nRed = 245;
-		pEnvironment->nGreen = 240;
-		pEnvironment->nBlue = 255;
-	}
+	ENVIRONMENT_ApplyLevelLightColor(pEnvironment, nLevelId, nActNo);
 }
 
 //D2Common.0x6FD8E1B0 (#10936)
@@ -597,4 +462,16 @@ void __stdcall ENVIRONMENT_TaintedSunEnd(D2DrlgActStrc* pAct)
 	pEnvironment->nTimeRate = gnTimeRates[0];
 
 	ENVIRONMENT_InitializeEnvironment(pAct, NULL, ENVCYCLE_NOON, 0, FALSE);
+}
+
+// DYNENV: monster population of the act's current cycle in percent (EnvCycles.txt MonDensity; 100 = unchanged).
+int __stdcall ENVIRONMENT_GetMonsterDensityFromAct(D2DrlgActStrc* pAct)
+{
+	D2DrlgEnvironmentStrc* pEnvironment = pAct ? DUNGEON_GetEnvironmentFromAct(pAct) : nullptr;
+	if (!pEnvironment)
+	{
+		return 100;
+	}
+
+	return ENVTBLS_GetCycleSet(pAct->nAct, pEnvironment->bEclipse)->nMonDensity[pEnvironment->nCycleIndex];
 }

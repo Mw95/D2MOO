@@ -1308,3 +1308,6 @@ EXPORTS
 	STATLIST_GetFullStatsCountFromUnit									@11305
 	INVENTORY_GetBackPackItemByCode										@11306
 	UNITS_IsObjectInInteractRange										@11307
+	; DYNENV: dynamic-environment exports (not in the original game)
+	ENVTBLS_GetTable													@11400
+	ENVIRONMENT_GetMonsterDensityFromAct								@11401
