@@ -71,11 +71,12 @@ static const char gszEnvDefaultEnvCyclesTxt[] =
     "eclipse\t5\t240\tnight\t0\t30\t243\t1\t150\t\r\n";
 
 static const char gszEnvDefaultEnvLevelLightTxt[] =
-    "Name\tLevel\tAct\tIntensity\tMaxIntensity\tLerp\tRed\tGreen\tBlue\t*Comment\r\n"
-    "act 4 default\t\t4\t16\t\t1\t\t\t\tthe original act 4 darkness\r\n"
-    "act 5 default\t\t5\t\t170\t\t\t\t\tthe original act 5 cap on daylight\r\n"
-    "The Pandemonium Fortress\t103\t\t128\t\t1\t\t\t\t\r\n"
-    "Outer Steppes\t104\t\t64\t\t1\t\t\t\t\r\n"
-    "Plains of Despair\t105\t\t56\t\t1\t\t\t\t\r\n"
-    "City of the Damned\t106\t\t48\t\t1\t\t\t\t\r\n"
-    "Arreat Summit\t120\t\t200\t\t0\t245\t240\t255\tthe original bright summit\r\n";
+    "Name\tLevel\tAct\tIntensity\tMaxIntensity\tLerp\tRed\tGreen\tBlue\tNightScale\t*Comment\r\n"
+    "outdoors default\t\t\t\t\t\t\t\t\t65\tnights are darker, so that torches and spells stand out\r\n"
+    "act 4 default\t\t4\t16\t\t1\t\t\t\t\tthe original act 4 darkness\r\n"
+    "act 5 default\t\t5\t\t170\t\t\t\t\t\tthe original act 5 cap on daylight\r\n"
+    "The Pandemonium Fortress\t103\t\t128\t\t1\t\t\t\t\t\r\n"
+    "Outer Steppes\t104\t\t64\t\t1\t\t\t\t\t\r\n"
+    "Plains of Despair\t105\t\t56\t\t1\t\t\t\t\t\r\n"
+    "City of the Damned\t106\t\t48\t\t1\t\t\t\t\t\r\n"
+    "Arreat Summit\t120\t\t200\t\t0\t245\t240\t255\t\tthe original bright summit\r\n";
