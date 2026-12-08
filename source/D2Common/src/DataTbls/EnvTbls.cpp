@@ -9,12 +9,13 @@
 #include "EnvDefaults.inc"
 
 static const char* const gszEnvTableNames[NUM_ENVTABLES] = {
-	"Weather", "LevelEnv", "EnvCycles", "EnvLevelLight", "LevelShuffle", "LevelBiomes", "MazeLayouts", "LevelVariance"
+	"Weather", "LevelEnv", "EnvCycles", "EnvLevelLight", "LevelShuffle", "LevelBiomes", "MazeLayouts", "LevelVariance", "WalkIn", "MapEdits"
 };
 static const char* const gszEnvTableDefaults[NUM_ENVTABLES] =
 {
 	gszEnvDefaultWeatherTxt, gszEnvDefaultLevelEnvTxt, gszEnvDefaultEnvCyclesTxt, gszEnvDefaultEnvLevelLightTxt,
-	gszEnvDefaultLevelShuffleTxt, gszEnvDefaultLevelBiomesTxt, gszEnvDefaultMazeLayoutsTxt, gszEnvDefaultLevelVarianceTxt
+	gszEnvDefaultLevelShuffleTxt, gszEnvDefaultLevelBiomesTxt, gszEnvDefaultMazeLayoutsTxt, gszEnvDefaultLevelVarianceTxt,
+	gszEnvDefaultWalkInTxt, gszEnvDefaultMapEditsTxt
 };
 
 // The original normal cycle, used when no table provides a set.

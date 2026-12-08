@@ -56,6 +56,7 @@
 #include "SKILLS/Skills.h"
 #include "UNIT/SUnit.h"
 #include "UNIT/SUnitNpc.h"
+#include "GAME/WorldDyn.h"
 
 
 typedef int32_t(__fastcall* SERVERPACKETCALLBACK)(D2GameStrc* pGame, D2UnitStrc* pUnit, void* pPacket, int nPacketSize);
@@ -619,6 +620,12 @@ int32_t __fastcall sub_6FC828D0(D2UnitStrc* pPlayer, int32_t nUnitType, int32_t 
     {
         D2UnitStrc* pUnit = SUNIT_GetServerUnit(pGame, UNIT_TILE, nUnitGUID);
         if (!pUnit)
+        {
+            return 1;
+        }
+
+        // DYNENV: a MapEdits.txt block (a cave-in, a flood) closes the warp.
+        if (WORLDDYN_IsWarpBlocked(pGame, pUnit))
         {
             return 1;
         }

@@ -1142,6 +1142,21 @@ struct D2GSPacketSrv2E		//size of 0x0A
 	uint16_t nLevelId;			//0x08
 };
 
+// DYNENV: a map edit's collision (Plan 5, MapEdits.txt). The client keeps the edit and applies it to its rooms as they load.
+struct D2GSPacketSrv2F		//size of 0x0E
+{
+	uint8_t nHeader;			//0x00
+	uint8_t nAction;			//0x01 0: undo the edit, 1: block, 2: open
+	uint8_t nEditId;			//0x02 the edit's slot (0-63)
+	uint8_t nSizeX;				//0x03 subtiles
+	uint16_t nLevelId;			//0x04
+	uint16_t nX;				//0x06 top-left subtile
+	uint16_t nY;				//0x08
+	uint16_t nMask;				//0x0A collision bits set (block) or cleared (open)
+	uint8_t nSizeY;				//0x0C
+	uint8_t nPad;				//0x0D
+};
+
 
 struct D2GSPacketSrv3E		//variable size
 {

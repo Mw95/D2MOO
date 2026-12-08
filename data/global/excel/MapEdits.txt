@@ -1,0 +1,4 @@
+Name	Level	Anchor	AnchorId	OffsetX	OffsetY	SizeX	SizeY	Action	Mask	Object	ObjMode	Trigger	Period	Duration	Chance	Quest	QuestFlag	Message	*Comment
+Cold Plains cave-in	3	warp		0	0	6	6	block	4101			timer	9000	1800	25			The ground shakes. Rocks have buried the cave mouth.	about once in 24 minutes, for 72 seconds
+Tamoe Highland cave-in	7	warp		0	0	6	6	block	4101			timer	9000	1800	25			The ground shakes. Rocks have buried the pit.	
+Black Marsh flood	6	warp		0	0	6	6	block	4101			weather						The rising water floods a passage.	while the marsh's fog or storm is at full strength

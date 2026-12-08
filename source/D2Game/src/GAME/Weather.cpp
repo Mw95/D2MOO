@@ -705,3 +705,15 @@ void __fastcall WEATHER_FreeGame(D2GameStrc* pGame)
 		gWeatherGames.erase(it);
 	}
 }
+
+int __fastcall WEATHER_GetStormState(D2GameStrc* pGame, int nLevelId)
+{
+	D2WeatherGameStrc* pWeather = WEATHER_GetGame(pGame, false);
+	if (!pWeather || nLevelId <= 0 || nLevelId >= (int)pWeather->levels.size())
+	{
+		return -1;
+	}
+
+	const D2WeatherLevelStateStrc* pLevel = &pWeather->levels[nLevelId];
+	return pLevel->bInitialized && pLevel->nProfile >= 0 ? pLevel->nState : -1;
+}

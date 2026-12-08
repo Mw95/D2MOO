@@ -16,3 +16,5 @@ struct D2GameStrc;
 void __fastcall WEATHER_Update(D2GameStrc* pGame);
 // Frees the game's weather state.
 void __fastcall WEATHER_FreeGame(D2GameStrc* pGame);
+// The weather state of a level (0 clear, 1 fade-in, 2 full strength, 3 fade-out), or -1 when it has no weather in this game.
+int __fastcall WEATHER_GetStormState(D2GameStrc* pGame, int nLevelId);

@@ -1,7 +1,7 @@
-# Dynamic environment (Plans 2 to 4)
+# Dynamic environment (Plans 2 to 5)
 
-These branches make the day/night cycle, level light and weather data-driven, have the server run the weather (Plan 2) and make
-level generation vary per game (Plan 4). Every change
+These branches make the day/night cycle, level light and weather data-driven, have the server run the weather (Plan 2), make
+level generation vary per game (Plan 4), and let the world change while a game runs (Plan 5). Every change
 from the original game is marked `DYNENV:` in the code.
 
 The tables are tab-separated `.txt` files in `DATA\GLOBAL\EXCEL`. Each one is optional. When a table is missing from the MPQs, D2Common
@@ -257,3 +257,63 @@ Where each value is applied:
   walked through a shuffled entrance yet.
 - Linkers of acts 1, 2, 4 and 5 place levels by their sizes; level sizes outside the original's were not tried in all of them.
 - The stock biome pairs are guesses at good-looking combinations.
+
+## Plan 5: the world changes during the game (D2Game)
+
+The code is in `D2Game/src/GAME/WorldDyn.cpp`. It runs every frame after the weather, and its tables are D2Common's (`EnvTbls.h`).
+
+### WalkIn.txt: walk-in warps
+
+| Column | Meaning |
+|---|---|
+| `Level` | the level holding the warps |
+| `Warp` | only warp tiles of this lvlwarp.txt row; empty: all of the level's |
+| `Margin` | subtiles added around the warp's selection box (lvlwarp.txt `SelectX/Y/DX/DY`) |
+
+Every second frame, the warp takes a player who stands in its box, exactly as a click would (`SUNIT_WarpPlayer`). The levels still
+load separately: what changes is that walking down the cave mouth or stairs is enough.
+
+A player is armed only once they have stood outside every walk-in box since their last warp. A player arriving next to the way back is
+therefore not sent back at once. The original's exit walk (`ExitWalkX/Y`) moves them out of the box. The stock rows cover the
+entrances and stairs of the shuffled side dungeons (Plan 4).
+
+### MapEdits.txt: map changes and timed events
+
+| Column | Meaning |
+|---|---|
+| `Level` | the level |
+| `Anchor`, `AnchorId` | `warp` (a warp tile; `AnchorId`: its lvlwarp.txt row, empty: the first found), `object` (an object of objects.txt row `AnchorId`), or `level` (the level's top-left corner) |
+| `OffsetX`, `OffsetY`, `SizeX`, `SizeY` | the rectangle, in subtiles, centred this far from the anchor (at most 16 x 16) |
+| `Action`, `Mask` | `block` sets the collision bits `Mask` (default 0x1005: wall, missile barrier, no path); `open` clears them |
+| `Object`, `ObjMode` | an optional object (objects.txt row) placed in the centre while the edit holds: its visible part |
+| `Trigger` | `always`; `timer` (every `Period` frames, with `Chance` percent, for `Duration` frames); `weather` (while the level's weather is at full strength); `quest` (once a player in the game has flag `QuestFlag` of quest `Quest`; flag 0 means completed) |
+| `Message` | a gold system line for the players in the level when the edit begins |
+
+How an edit runs:
+
+- **Anchor.** It is looked up near the players of the level until it is found, so a level nobody has visited is never touched.
+- **Collision.** It is applied to the rooms that are loaded, every fourth frame, so a room that loads later gets it too. For each
+  subtile the edit records once which bits it really changes: those the map does not have (block) or has (open). Ending the edit restores
+  exactly those, so a cliff next to a blocked cave mouth stays a cliff.
+- **Warps.** A blocked warp takes no one, whether clicked (`PlrMsg.cpp`) or walked into.
+- **Object.** It is spawned when the edit begins and removed when it ends. If its room was unloaded, the edit keeps looking for it for
+  five minutes.
+
+Clients get each edit of their level in the new packet 0x2F (`D2GSPacketSrv2F`, 14 bytes, added to `D2Net`). Every edit of a level is
+sent again when a player enters it, so a client never keeps a stale block.
+
+The stock rows are three events:
+
+- a cave-in that buries the Cold Plains cave mouth about once in 24 minutes, for 72 seconds;
+- the same at the Tamoe Highland pit;
+- a flood that closes a Black Marsh passage while its weather is at full strength.
+
+They place no object: the stock objects.txt has no rubble object, and which object looks right is a matter for the mod's own data. The
+message tells the player what happened.
+
+### Unverified
+
+- Nothing has been built with MSVC or run in game.
+- The units of lvlwarp.txt's `SelectX/Y/DX/DY` were taken to be subtiles, like `ExitWalkX/Y`. If they are not, the walk-in boxes are
+  the wrong size and `Margin` must make up for it.
+- An object spawned with `SUNIT_AllocUnitData` was not tried with every objects.txt class.

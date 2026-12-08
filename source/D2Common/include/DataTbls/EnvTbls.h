@@ -12,6 +12,8 @@
 //   LevelBiomes.txt    a band of a wilderness level that borrows another level's tile substitutions
 //   MazeLayouts.txt    maze levels grown over a cellular-automaton cave map instead of a random walk
 //   LevelVariance.txt  per-game ranges for a level's size and monster density, and its weather profile
+//   WalkIn.txt         warps that take a player who walks into them, without a click (Plan 5, D2Game GAME/WorldDyn.h)
+//   MapEdits.txt       collision changes (with an optional object) that triggers switch on and off during the game
 
 #include <D2BasicTypes.h>
 #include <Archive.h>
@@ -27,6 +29,8 @@ enum D2EnvTableId
 	ENVTABLE_LEVELBIOMES,
 	ENVTABLE_MAZELAYOUTS,
 	ENVTABLE_LEVELVARIANCE,
+	ENVTABLE_WALKIN,
+	ENVTABLE_MAPEDITS,
 	NUM_ENVTABLES
 };
 

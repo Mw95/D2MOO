@@ -141,3 +141,36 @@ static const char gszEnvDefaultLevelVarianceTxt[] =
     "Bloody Foothills\t110\t100\t100\t85\t125\tSnow,Blizzard\tact 5 sizes are fixed by its linker\r\n"
     "Frigid Highlands\t111\t100\t100\t85\t125\tSnow,Blizzard\t\r\n"
     "Arreat Plateau\t112\t100\t100\t85\t125\tSnow,Blizzard\t\r\n";
+
+static const char gszEnvDefaultWalkInTxt[] =
+    "Name\tLevel\tWarp\tMargin\t*Comment\r\n"
+    "Blood Moor\t2\t\t0\tDen of Evil mouth\r\n"
+    "Cold Plains\t3\t\t0\tcave mouth\r\n"
+    "Black Marsh\t6\t\t0\tHole and tower\r\n"
+    "Tamoe Highland\t7\t\t0\tPit mouth\r\n"
+    "Den of Evil\t8\t\t0\t\r\n"
+    "Cave Level 1\t9\t\t0\t\r\n"
+    "Hole Level 1\t11\t\t0\t\r\n"
+    "Pit Level 1\t12\t\t0\t\r\n"
+    "Cave Level 2\t13\t\t0\t\r\n"
+    "Hole Level 2\t15\t\t0\t\r\n"
+    "Pit Level 2\t16\t\t0\t\r\n"
+    "Rocky Waste\t41\t\t0\tStony Tomb\r\n"
+    "Lost City\t44\t\t0\tAncient Tunnels\r\n"
+    "Stony Tomb Level 1\t55\t\t0\t\r\n"
+    "Stony Tomb Level 2\t59\t\t0\t\r\n"
+    "Ancient Tunnels\t65\t\t0\t\r\n"
+    "Spider Forest\t76\t\t0\tSpider Cave and Spider Cavern\r\n"
+    "Flayer Jungle\t78\t\t0\tSwampy Pit and Flayer Dungeon\r\n"
+    "Spider Cave\t84\t\t0\t\r\n"
+    "Swampy Pit Level 1\t86\t\t0\t\r\n"
+    "Glacial Trail\t115\t\t0\t\r\n"
+    "Drifter Cavern\t116\t\t0\t\r\n"
+    "Ancients' Way\t118\t\t0\t\r\n"
+    "Icy Cellar\t119\t\t0\t\r\n";
+
+static const char gszEnvDefaultMapEditsTxt[] =
+    "Name\tLevel\tAnchor\tAnchorId\tOffsetX\tOffsetY\tSizeX\tSizeY\tAction\tMask\tObject\tObjMode\tTrigger\tPeriod\tDuration\tChance\tQuest\tQuestFlag\tMessage\t*Comment\r\n"
+    "Cold Plains cave-in\t3\twarp\t\t0\t0\t6\t6\tblock\t4101\t\t\ttimer\t9000\t1800\t25\t\t\tThe ground shakes. Rocks have buried the cave mouth.\tabout once in 24 minutes, for 72 seconds\r\n"
+    "Tamoe Highland cave-in\t7\twarp\t\t0\t0\t6\t6\tblock\t4101\t\t\ttimer\t9000\t1800\t25\t\t\tThe ground shakes. Rocks have buried the pit.\t\r\n"
+    "Black Marsh flood\t6\twarp\t\t0\t0\t6\t6\tblock\t4101\t\t\tweather\t\t\t\t\t\tThe rising water floods a passage.\twhile the marsh's fog or storm is at full strength\r\n";

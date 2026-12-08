@@ -1,0 +1,25 @@
+Name	Level	Warp	Margin	*Comment
+Blood Moor	2		0	Den of Evil mouth
+Cold Plains	3		0	cave mouth
+Black Marsh	6		0	Hole and tower
+Tamoe Highland	7		0	Pit mouth
+Den of Evil	8		0	
+Cave Level 1	9		0	
+Hole Level 1	11		0	
+Pit Level 1	12		0	
+Cave Level 2	13		0	
+Hole Level 2	15		0	
+Pit Level 2	16		0	
+Rocky Waste	41		0	Stony Tomb
+Lost City	44		0	Ancient Tunnels
+Stony Tomb Level 1	55		0	
+Stony Tomb Level 2	59		0	
+Ancient Tunnels	65		0	
+Spider Forest	76		0	Spider Cave and Spider Cavern
+Flayer Jungle	78		0	Swampy Pit and Flayer Dungeon
+Spider Cave	84		0	
+Swampy Pit Level 1	86		0	
+Glacial Trail	115		0	
+Drifter Cavern	116		0	
+Ancients' Way	118		0	
+Icy Cellar	119		0	
