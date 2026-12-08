@@ -1,4 +1,5 @@
 #include "GAME/Game.h"
+#include "GAME/Weather.h"
 
 #include <algorithm>
 
@@ -1212,6 +1213,7 @@ void __fastcall GAME_FreeGame(D2GameGUID nGameGUID, D2GameStrc* pGame)
 
     LeaveCriticalSection(&gCriticalSection_6FD45800);
 
+    WEATHER_FreeGame(pGame); // DYNENV
     MONSTERREGION_FreeAll(pGame->pMemoryPool, pGame->pMonReg);
     OBJRGN_FreeObjectControl(pGame);
     QUESTS_QuestFree(pGame);
@@ -1871,6 +1873,7 @@ void __fastcall GAME_UpdateProgress(D2GameStrc* pGame)
     }
 
     GAME_UpdateEnvironment(pGame);
+    WEATHER_Update(pGame); // DYNENV
 
     const uint32_t nTickCount = GetTickCount();
     const uint32_t nTickDiff = nTickCount - pGame->nPreviousUpdateTickCount;

@@ -80,3 +80,79 @@ loaded on first use.
 The client must run the same D2Common for its colours and cycle speeds to match the server. With the original D2Common.dll, the client
 keeps the original cycle. The server still corrects the cycle index and ticks with packet 0x53, but colours and speeds may then differ
 from the server's.
+
+## Plan 2b: the server runs the weather (D2Game)
+
+`GAME/Weather.cpp` runs the weather of every level that has a player in it. `WEATHER_Update` is called once per frame from
+`GAME_UpdateProgress`, and `WEATHER_FreeGame` from `GAME_FreeGame`. It uses the same Weather.txt and LevelEnv.txt as the client, read
+through `ENVTBLS_GetTable`.
+
+### How a level's weather runs
+
+- The state machine is the client's: 0 clear, 1 fade-in, 2 full strength, 3 fade-out. Each state lasts the profile's `Phase<n>Min` plus a
+  roll below `Phase<n>Range`, in frames.
+- Entering state 1 rolls the level's profile: `Profile`, or `AltProfile` when a roll of 100 is not below `Chance`. Rolling no profile
+  keeps the level clear.
+- A `Forced` level stays at full strength.
+- A level a player enters for the first time starts at a random point of its clear phase.
+- A level stops advancing while no player is in it, and resumes where it left off.
+
+### Gameplay columns of Weather.txt (ignored by the client)
+
+| Column | Meaning |
+|---|---|
+| EffectState | states.txt row (name or number) of the players' weather stat list; empty: 111, unused by the original game |
+| Stat1-4, Value1-4 | itemstatcost.txt stats (name or number) carried while the weather is above half strength |
+| StrikeRate | strikes per minute per level at full strength; 0: none |
+| StrikeRadius | subtiles from a random player in the level |
+| StrikeSize | subtiles around the point that are hit |
+| StrikeMin, StrikeMax | hit points of damage |
+| StrikeElem | `fire`, `ltng`, `cold`, `pois`, `mag` or empty: the resistance applied (capped at 75) |
+| StrikeMissile | missiles.txt row (name or number) the clients show; empty: only the flash |
+
+The stat list is refreshed every 2 seconds and lasts 3. It ends within 3 seconds of the weather weakening or of the player leaving.
+When the profile changes, the old list is ended before the new one is made.
+
+Strikes hit living players and monsters, never in town, and never take a unit below 1 hit point. The damage is applied to the hit points
+directly (as the Storm shrine does), so it causes no hit recovery and gives no experience.
+
+The stock stats:
+
+| Profile | Effect |
+|---|---|
+| Rain, RainLong, Storm | -5 % movement speed (mud) |
+| JungleRain | -5 % movement speed (mud), -10 poison resistance |
+| Snow, SnowTundra, SnowSummit | -10 % movement speed |
+| Blizzard | -20 % movement speed, -20 cold resistance |
+| Sandstorm | -10 % movement speed, -3 light radius |
+| Ash | -10 fire resistance |
+| Embers | -20 fire resistance |
+| Fog | -4 light radius |
+| Storm | in addition, 6 lightning strikes a minute for 15-45 lightning damage, shown as missile 232 (lightning strike) |
+
+Fog's reduced vision is the player's light radius only. Monsters notice players as before.
+
+### Night monster density
+
+Outdoors (levels.txt `IsInside` = 0), `D2GAME_PopulateRoom_6FC67190` scales the level's monster density by the current cycle's
+`MonDensity`. It applies to rooms populated from then on.
+
+### Packets
+
+Both packets are new; 0x2D and 0x2E are unused by the original game. D2Net's server packet size table and D2Client's command table know
+their sizes.
+
+| Id | Size | Contents |
+|---|---|---|
+| 0x2D | 32 | weather state: level, state, Forced, FadeIn, intensity (0-1024), frames left and total, profile name (16 chars; empty: no weather) |
+| 0x2E | 10 | strike: flags (1: flash), missile id (0xFFFF: none), x, y, level |
+
+The server sends 0x2D to a client when the client's level, or that level's profile or state, changes.
+
+### Unverified
+
+Nothing has been built with MSVC or run in game.
+
+- States.txt row 111 needs no special columns: the server sends the state's stat list to the client like any other state. A mod may
+  want to give the state an icon or a description.
+- The stock stats rely on itemstatcost.txt's send columns for the client to predict the slower movement.

@@ -45,6 +45,7 @@ target_sources(${D2GameImplName}
     src/GAME/Clients.cpp
     src/GAME/Event.cpp
     src/GAME/Game.cpp
+    src/GAME/Weather.cpp
     src/GAME/Level.cpp
     src/GAME/SCmd.cpp
     src/GAME/Targets.cpp
@@ -55,6 +56,7 @@ target_sources(${D2GameImplName}
     include/GAME/Clients.h
     include/GAME/Event.h
     include/GAME/Game.h
+    include/GAME/Weather.h
     include/GAME/Level.h
     include/GAME/SCmd.h
     include/GAME/Targets.h

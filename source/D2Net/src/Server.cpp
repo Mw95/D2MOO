@@ -87,8 +87,8 @@ int32_t __fastcall SERVER_GetServerPacketSize(D2NetReceiveBufferStrc* pBuffer, u
 		sizeof(D2GSPacketSrv2A),
 		0,
 		sizeof(D2GSPacketSrv2C),
-		0,
-		0,
+		sizeof(D2GSPacketSrv2D), // DYNENV
+		sizeof(D2GSPacketSrv2E), // DYNENV
 		0,
 		0,
 		0,

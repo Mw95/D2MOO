@@ -1118,7 +1118,30 @@ struct D2GSPacketSrv2C		//size of 0x08
 	uint16_t nSoundEvent;		//0x06
 };
 
-//Unused: 0x2D - 0x3D
+// DYNENV: the server's weather (not in the original game). Unused in the original: 0x2F - 0x3D
+struct D2GSPacketSrv2D		//size of 0x20
+{
+	uint8_t nHeader;			//0x00
+	uint8_t nState;				//0x01 0 clear, 1 fade-in, 2 full strength, 3 fade-out
+	uint8_t bForced;			//0x02 skip the fade on level change
+	uint8_t nFadeIn;			//0x03 frames of the screen fade on level change (LevelEnv.txt FadeIn)
+	uint16_t nLevelId;			//0x04
+	uint16_t nIntensity;		//0x06 particle intensity, 0-1024
+	int32_t nFramesLeft;		//0x08 frames left in the state
+	int32_t nFramesTotal;		//0x0C frames the state lasts
+	char szProfile[16];			//0x10 Weather.txt Name; empty: no weather
+};
+
+struct D2GSPacketSrv2E		//size of 0x0A
+{
+	uint8_t nHeader;			//0x00
+	uint8_t nFlags;				//0x01 1: flash the screen
+	uint16_t nMissileId;		//0x02 visual only; 0xFFFF: none
+	uint16_t nX;				//0x04
+	uint16_t nY;				//0x06
+	uint16_t nLevelId;			//0x08
+};
+
 
 struct D2GSPacketSrv3E		//variable size
 {

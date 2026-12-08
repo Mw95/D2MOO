@@ -7,6 +7,7 @@
 #include <D2DataTbls.h>
 #include <DataTbls/MonsterIds.h>
 #include <D2Dungeon.h>
+#include <D2Environment.h>
 #include <DataTbls/LevelsIds.h>
 #include <D2StatList.h>
 #include <D2Monsters.h>
@@ -642,6 +643,18 @@ void __fastcall D2GAME_PopulateRoom_6FC67190(D2GameStrc* pGame, D2ActiveRoomStrc
         pMonsterRegion->dwMonDen = 10000;
     }
 
+    // DYNENV: outdoors, the day/night cycle scales the density (EnvCycles.txt MonDensity, in percent).
+    uint32_t nMonDen = pMonsterRegion->dwMonDen;
+    D2LevelsTxt* pLevelsTxtRecord = DATATBLS_GetLevelsTxtRecord(nLevelId);
+    if (pLevelsTxtRecord && !pLevelsTxtRecord->nIsInside && pGame->pAct[pMonsterRegion->nAct])
+    {
+        nMonDen = (uint32_t)((uint64_t)nMonDen * ENVIRONMENT_GetMonsterDensityFromAct(pGame->pAct[pMonsterRegion->nAct]) / 100);
+        if (nMonDen > 100000)
+        {
+            nMonDen = 100000;
+        }
+    }
+
     int32_t bIncrease = 0;
     
     while (pRoomCoordList)
@@ -658,7 +671,7 @@ void __fastcall D2GAME_PopulateRoom_6FC67190(D2GameStrc* pGame, D2ActiveRoomStrc
 
                 for (int32_t i = (drlgCoord.nWidth - drlgCoord.nPosX) / 3 * (drlgCoord.nHeight - drlgCoord.nPosY) / 3; i > 0; --i)
                 {
-                    if ((ITEMS_RollRandomNumber(&pGame->pGameSeed) % 100000) <= pMonsterRegion->dwMonDen)
+                    if ((ITEMS_RollRandomNumber(&pGame->pGameSeed) % 100000) <= nMonDen)
                     {
                         D2MonStatsTxt* pMonStatsTxtRecord = nullptr;
                         const int32_t nMonsterId = MONSTERCHOOSE_GetPresetMonsterId(pGame, pMonsterRegion, pRoom, &pMonStatsTxtRecord, 20u, 0);
