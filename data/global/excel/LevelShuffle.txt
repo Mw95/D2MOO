@@ -1,0 +1,18 @@
+Name	Group	Outside	Inside	*Comment
+Den of Evil	act1	2	8	Blood Moor
+Cave	act1	3	9	Cold Plains
+Hole	act1	6	11	Black Marsh
+Forgotten Tower	act1	6	20	Black Marsh
+Pit	act1	7	12	Tamoe Highland
+Stony Tomb	act2	41	55	Rocky Waste
+Ancient Tunnels	act2	44	65	Lost City
+Spider Cave	act3	76	84	Spider Forest
+Swampy Pit	act3	78	86	Flayer Jungle
+Ruined Temple	act3	80	94	Kurast Bazaar
+Disused Fane	act3	80	95	Kurast Bazaar
+Forgotten Reliquary	act3	81	96	Upper Kurast
+Forgotten Temple	act3	81	97	Upper Kurast
+Ruined Fane	act3	82	98	Kurast Causeway
+Disused Reliquary	act3	82	99	Kurast Causeway
+Drifter Cavern	act5	115	116	Glacial Trail
+Icy Cellar	act5	118	119	Ancients' Way

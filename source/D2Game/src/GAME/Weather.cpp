@@ -15,6 +15,7 @@
 #include <D2StatList.h>
 #include <DataTbls/EnvTbls.h>
 #include <DataTbls/LevelsTbls.h>
+#include <Drlg/D2DrlgDynamic.h>
 #include <Units/UnitFinds.h>
 #include <Units/Units.h>
 #include <UselessOrdinals.h>
@@ -86,6 +87,7 @@ struct D2WeatherClientStateStrc
 struct D2WeatherGameStrc
 {
 	D2SeedStrc pSeed;
+	uint32_t nGameSeed;						// the map seed: fixes LevelVariance.txt's weather pick for the game
 	std::vector<D2WeatherLevelStateStrc> levels;
 	std::vector<D2WeatherClientStateStrc> clients;
 };
@@ -281,11 +283,18 @@ const D2WeatherProfileStrc* WEATHER_GetProfile(int nProfile)
 	return nProfile >= 0 && nProfile < (int)gWeatherProfiles.size() ? &gWeatherProfiles[nProfile] : nullptr;
 }
 
-int WEATHER_RollProfile(D2WeatherGameStrc* pWeather, const D2WeatherRuleStrc* pRule)
+int WEATHER_RollProfile(D2WeatherGameStrc* pWeather, const D2WeatherRuleStrc* pRule, int nLevelId)
 {
 	if (pRule->nChance < 100 && (int)SEED_RollLimitedRandomNumber(&pWeather->pSeed, 100) >= pRule->nChance)
 	{
 		return pRule->nAltProfile;
+	}
+
+	// DYNENV: LevelVariance.txt can pick the level's profile for this game from a list.
+	char szProfile[32];
+	if (DRLGDYN_GetWeatherProfile(pWeather->nGameSeed, nLevelId, szProfile, sizeof(szProfile)))
+	{
+		return szProfile[0] ? WEATHER_FindProfile(szProfile) : -1;
 	}
 	return pRule->nProfile;
 }
@@ -332,6 +341,7 @@ D2WeatherGameStrc* WEATHER_GetGame(D2GameStrc* pGame, bool bCreate)
 
 	D2WeatherGameStrc* pWeather = new D2WeatherGameStrc();
 	SEED_InitLowSeed(&pWeather->pSeed, (int)(pGame->nGameId * 7919u + GetTickCount()));
+	pWeather->nGameSeed = pGame->dwInitSeed;
 	gWeatherGames[pGame] = pWeather;
 	return pWeather;
 }
@@ -349,10 +359,10 @@ D2WeatherLevelStateStrc* WEATHER_GetLevelState(D2WeatherGameStrc* pWeather, int 
 	return &pWeather->levels[nLevelId];
 }
 
-void WEATHER_InitLevel(D2WeatherGameStrc* pWeather, D2WeatherLevelStateStrc* pLevel, const D2WeatherRuleStrc* pRule)
+void WEATHER_InitLevel(D2WeatherGameStrc* pWeather, D2WeatherLevelStateStrc* pLevel, const D2WeatherRuleStrc* pRule, int nLevelId)
 {
 	pLevel->bInitialized = TRUE;
-	pLevel->nProfile = WEATHER_RollProfile(pWeather, pRule);
+	pLevel->nProfile = WEATHER_RollProfile(pWeather, pRule, nLevelId);
 
 	if (pRule->bForced && pLevel->nProfile >= 0)
 	{
@@ -367,7 +377,7 @@ void WEATHER_InitLevel(D2WeatherGameStrc* pWeather, D2WeatherLevelStateStrc* pLe
 	pLevel->nFramesLeft = 1 + SEED_RollLimitedRandomNumber(&pWeather->pSeed, pLevel->nFramesTotal);
 }
 
-void WEATHER_AdvanceLevel(D2WeatherGameStrc* pWeather, D2WeatherLevelStateStrc* pLevel, const D2WeatherRuleStrc* pRule)
+void WEATHER_AdvanceLevel(D2WeatherGameStrc* pWeather, D2WeatherLevelStateStrc* pLevel, const D2WeatherRuleStrc* pRule, int nLevelId)
 {
 	if (pRule->bForced && pLevel->nState == 2 && pLevel->nProfile >= 0)
 	{
@@ -382,7 +392,7 @@ void WEATHER_AdvanceLevel(D2WeatherGameStrc* pWeather, D2WeatherLevelStateStrc* 
 	pLevel->nState = (pLevel->nState + 1) % kNumStates;
 	if (pLevel->nState == 1)
 	{
-		pLevel->nProfile = WEATHER_RollProfile(pWeather, pRule);
+		pLevel->nProfile = WEATHER_RollProfile(pWeather, pRule, nLevelId);
 		if (pLevel->nProfile < 0)
 		{
 			pLevel->nState = 0;
@@ -613,11 +623,11 @@ void __fastcall WEATHER_Update(D2GameStrc* pGame)
 
 		if (!pLevel->bInitialized)
 		{
-			WEATHER_InitLevel(pWeather, pLevel, pRule);
+			WEATHER_InitLevel(pWeather, pLevel, pRule, nLevelId);
 		}
 		else
 		{
-			WEATHER_AdvanceLevel(pWeather, pLevel, pRule);
+			WEATHER_AdvanceLevel(pWeather, pLevel, pRule, nLevelId);
 		}
 
 		const D2WeatherProfileStrc* pProfile = WEATHER_GetProfile(pLevel->nProfile);

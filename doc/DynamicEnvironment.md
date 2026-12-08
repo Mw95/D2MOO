@@ -1,11 +1,12 @@
-# Dynamic environment (Plan 2)
+# Dynamic environment (Plans 2 to 4)
 
-This branch makes the day/night cycle, level light and weather data-driven, and has the server run the weather. Every change
+These branches make the day/night cycle, level light and weather data-driven, have the server run the weather (Plan 2) and make
+level generation vary per game (Plan 4). Every change
 from the original game is marked `DYNENV:` in the code.
 
 The tables are tab-separated `.txt` files in `DATA\GLOBAL\EXCEL`. Each one is optional. When a table is missing from the MPQs, D2Common
 uses the stock copy compiled into it (`source/D2Common/src/DataTbls/EnvDefaults.inc`). The stock copies are also in
-`data/global/excel/`. All four tables, and the `.inc`, are written by D2Client's `tools/gen_env_tables.py --d2moo <D2MOO checkout>`.
+`data/global/excel/`. All the tables, and the `.inc`, are written by D2Client's `tools/gen_env_tables.py --d2moo <D2MOO checkout>`.
 Edit the rows there, not the outputs.
 
 ## Plan 2a: day/night cycle and level light (D2Common)
@@ -71,6 +72,8 @@ The eclipse is now checked before the fixed intensities. The original checked ac
 |---|---|
 | 11400 | `ENVTBLS_GetTable(nTable)`: the parsed Weather, LevelEnv, EnvCycles or EnvLevelLight table; the accessors are inline in `DataTbls/EnvTbls.h` |
 | 11401 | `ENVIRONMENT_GetMonsterDensityFromAct(pAct)` |
+| 11402 | `DRLGDYN_GetDensityPercent(nGameSeed, nLevelId)` (Plan 4) |
+| 11403 | `DRLGDYN_GetWeatherProfile(nGameSeed, nLevelId, szProfile, nSize)` (Plan 4) |
 
 Under D2.Detours the original `DATATBLS_LoadAllTxts` is replaced, but `DATATBLS_UnloadAllBins` is not. The tables are therefore also
 loaded on first use.
@@ -160,3 +163,97 @@ Nothing has been built with MSVC or run in game.
 - States.txt row 111 needs no special columns: the server sends the state's stat list to the client like any other state. A mod may
   want to give the state an icon or a description.
 - The stock stats rely on itemstatcost.txt's send columns for the client to predict the slower movement.
+
+## Plan 4: dynamic level generation (D2Common, D2Game)
+
+Everything is fixed by the game's map seed (`D2DrlgStrc::dwGameLowSeed`), so the server and every client build the same maps, as they do
+for the original levels. Each feature uses its own hash-based random stream (`Drlg/D2DrlgDynLayout.h`) and leaves the original's seeds
+alone: a level that no table row names is generated exactly as before. The code is in `Drlg/DrlgDynamic.cpp` and `Drlg/DrlgDynLayout.cpp`.
+
+### LevelShuffle.txt: side dungeons trade entrances
+
+| Column | Meaning |
+|---|---|
+| `Group` | rows of one group trade among themselves; a group only works within one act |
+| `Outside` | the level with the entrance, a warp (levels.txt Vis with a Warp) |
+| `Inside` | the dungeon's first level |
+
+When an act is built, `DRLGDYN_ShuffleSideAreas` permutes each group's dungeons over its entrances. It rewrites both ends in the act's warp
+table (`D2DrlgWarpStrc::nVis`), so the way out of a dungeon leads back to the entrance it was reached from. The entrance keeps its look:
+the Den of Evil's cave mouth in the Blood Moor may lead into the Hole. A row is ignored when either end of its warp is not found.
+
+The stock groups hold only side areas. Quest levels on the main path, and every waypoint, keep their places.
+
+| Act | Dungeons |
+|---|---|
+| 1 | Den of Evil, Cave, Hole, Forgotten Tower, Pit |
+| 2 | Stony Tomb, Ancient Tunnels |
+| 3 | Spider Cave, Swampy Pit, and the six Kurast temples |
+| 5 | Drifter Cavern, Icy Cellar |
+
+Act 5's red portals are objects, not warps, and are not shuffled.
+
+### MazeLayouts.txt: cave-shaped mazes
+
+| Column | Meaning |
+|---|---|
+| `Level` | a maze level |
+| `Style` | `cave` (the only style) |
+| `Fill`, `Steps`, `Birth`, `Survive` | the cellular automaton: percent open at the start, smoothing passes, and the open-neighbour counts (of 8) for a closed cell to open and for an open one to stay open |
+| `Rooms` | percent of the level's lvlmaze.txt room count |
+
+The original grows a maze by adding rooms next to random rooms. With a row, `DRLGDYN_GrowMazeLayout` first builds a cave map on a grid of
+maze-room cells. The map is centred on the level's first room, connected, and holds between one and one and a half times the rooms
+wanted. It then adds rooms breadth first from the entrance, only on open cells, through the original `DRLGMAZE_AddAdjacentMazeRoom`. The
+original growth then only tops up a level the map could not fill. Special rooms (entrances, exits, bosses, chests) are placed afterwards
+as before, so quests are unchanged.
+
+This is a new layout algorithm, not a new levels.txt DrlgType: a new type would need its own room and tile code in every place that
+switches on the type. The cave map reuses the maze's room presets, so it needs no new tiles.
+
+`tools/dynlevels/run.sh` builds 8000 maps with the stock settings and checks that:
+
+- two builds from one seed are identical;
+- every open cell is connected to the centre, and the border is closed;
+- different seeds give different maps;
+- the map sizes stay in range;
+- the checksum is unchanged, so the same maps come out with any compiler.
+
+### LevelBiomes.txt: biome bands in the wilderness
+
+| Column | Meaning |
+|---|---|
+| `Level` | an outdoor level; several rows may name it, and the first that applies wins |
+| `Side`, `Depth` | the band along side `N`, `E`, `S` or `W` (`any`: rolled per game), `Depth` percent of the level deep |
+| `Chance` | percent of games in which the band appears |
+| `SubFrom` | a level whose levels.txt `SubType`/`SubTheme` the band uses |
+| `SubType`, `SubTheme` | or these, directly |
+
+Each 8x8 outdoor room in the band runs another level's tile substitutions (lvlsub.txt: patches of ground, plants, rocks), through
+`DRLGOUTPLACE_CreateOutdoorRoomEx`. The donor must use the same tiles (levels.txt `LevelType`), because a substitution only replaces tiles
+the level has loaded. The stock rows pair neighbouring wilderness levels of acts 1 and 2. Whether a pair looks clearly different
+depends on the two levels' lvlsub.txt data, which this work does not change.
+
+### LevelVariance.txt: size, density and weather per game
+
+| Column | Meaning |
+|---|---|
+| `SizeMin`, `SizeMax` | percent of the level's size, one roll for both sides, rounded to 8 tiles (at least 40) |
+| `DensityMin`, `DensityMax` | percent of the level's monster density |
+| `Weather` | a comma list of Weather.txt profiles (`none`: no weather); one is picked per game in place of the LevelEnv.txt `Profile` |
+
+Where each value is applied:
+
+- **Size:** the act's level-link data (`DRLGOUTPLACE`, used by acts 1, 2, 4 and 5). Act 3's jungles have their own placement and keep
+  their sizes.
+- **Density:** the monster regions (`MONSTERREGION_InitializeAll`), seeded by the game's monster seed. The night scaling of Plan 2 comes
+  on top.
+- **Weather:** D2Game's weather rolls, seeded by the game's init seed; the client follows the server's 0x2D packet.
+
+### Unverified
+
+- Nothing has been built with MSVC or run in game.
+- The shuffle has only been reasoned through: the warp code reads `nVis` from the per-act table in every place (`DRLGROOM_GetVisArrayFromLevelId`), but no game has
+  walked through a shuffled entrance yet.
+- Linkers of acts 1, 2, 4 and 5 place levels by their sizes; level sizes outside the original's were not tried in all of them.
+- The stock biome pairs are guesses at good-looking combinations.

@@ -24,6 +24,7 @@
 #include "QUESTS/Quests.h"
 #include "QUESTS/ACT4/A4Q2.h"
 #include "UNIT/SUnit.h"
+#include <Drlg/D2DrlgDynamic.h>
 
 
 //D2Game.0x6FC66260
@@ -946,7 +947,8 @@ void __fastcall MONSTERREGION_InitializeAll(void* pMemPool, D2MonsterRegionStrc*
         D2LevelsTxt* pLevelsTxtRecord = DATATBLS_GetLevelsTxtRecord(nLevelId);
         pMonsterRegion->dwlevel = nLevelId;
         pMonsterRegion->nAct = pLevelsTxtRecord->nAct;
-        pMonsterRegion->dwMonDen = pLevelsTxtRecord->dwMonDen[nDifficulty];
+        // DYNENV: the density varies per game (LevelVariance.txt DensityMin/DensityMax).
+        pMonsterRegion->dwMonDen = (uint32_t)((uint64_t)pLevelsTxtRecord->dwMonDen[nDifficulty] * DRLGDYN_GetDensityPercent(nLowSeed, nLevelId) / 100);
         pMonsterRegion->nBossMin = pLevelsTxtRecord->nMonUMin[nDifficulty];
         pMonsterRegion->nBossMax = pLevelsTxtRecord->nMonUMax[nDifficulty];
         pMonsterRegion->nMonWander = pLevelsTxtRecord->nMonWndr;

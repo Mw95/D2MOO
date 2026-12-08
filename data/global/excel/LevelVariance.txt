@@ -1,0 +1,14 @@
+Name	Level	SizeMin	SizeMax	DensityMin	DensityMax	Weather	*Comment
+Blood Moor	2	90	110	85	120		
+Cold Plains	3	90	115	85	125	Rain,Fog	
+Stony Field	4	90	115	85	125		
+Dark Wood	5	90	115	90	130	Rain,Fog	
+Black Marsh	6	90	115	90	130	Fog,Storm	
+Tamoe Highland	7	90	115	90	130		
+Rocky Waste	41	90	115	85	125	Sandstorm,none	
+Dry Hills	42	90	115	85	125	Sandstorm,none	
+Far Oasis	43	90	115	85	125		
+Lost City	44	90	110	90	130	Sandstorm,none	
+Bloody Foothills	110	100	100	85	125	Snow,Blizzard	act 5 sizes are fixed by its linker
+Frigid Highlands	111	100	100	85	125	Snow,Blizzard	
+Arreat Plateau	112	100	100	85	125	Snow,Blizzard	

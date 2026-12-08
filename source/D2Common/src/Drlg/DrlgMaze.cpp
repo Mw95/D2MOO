@@ -6,6 +6,7 @@
 #include "Drlg/D2DrlgPreset.h"
 #include "D2Seed.h"
 #include <DataTbls/LevelsIds.h>
+#include "Drlg/D2DrlgDynamic.h"
 
 // Helper functions
 static bool DRLGMAZE_CheckIfRoomOverlapsOrth(D2DrlgRoomStrc* pNewRoomEx, D2DrlgOrthStrc* pDrlgOrth)
@@ -527,6 +528,9 @@ void __fastcall DRLGMAZE_GenerateLevel(D2DrlgLevelStrc* pLevel)
 			nRooms *= 2;
 		}
 
+		// DYNENV: grow over a cave map first (MazeLayouts.txt).
+		DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
+
 		while (pLevel->nRooms < nRooms)
 		{
 			pRandomRoomEx = DRLGMAZE_GetRandomRoomExFromLevel(pLevel);
@@ -571,6 +575,9 @@ void __fastcall DRLGMAZE_GenerateLevel(D2DrlgLevelStrc* pLevel)
 		{
 			nRooms *= 2;
 		}
+
+		// DYNENV: grow over a cave map first (MazeLayouts.txt).
+		DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
 
 		while (pLevel->nRooms < nRooms)
 		{
@@ -618,6 +625,9 @@ void __fastcall DRLGMAZE_GenerateLevel(D2DrlgLevelStrc* pLevel)
 			nRooms *= 2;
 		}
 
+		// DYNENV: grow over a cave map first (MazeLayouts.txt).
+		DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
+
 		while (pLevel->nRooms < nRooms)
 		{
 			pRandomRoomEx = DRLGMAZE_GetRandomRoomExFromLevel(pLevel);
@@ -642,6 +652,9 @@ void __fastcall DRLGMAZE_GenerateLevel(D2DrlgLevelStrc* pLevel)
 		{
 			nRooms *= 2;
 		}
+
+		// DYNENV: grow over a cave map first (MazeLayouts.txt).
+		DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
 
 		while (pLevel->nRooms < nRooms)
 		{
@@ -712,6 +725,9 @@ void __fastcall DRLGMAZE_GenerateLevel(D2DrlgLevelStrc* pLevel)
 			nRooms *= 2;
 		}
 
+		// DYNENV: grow over a cave map first (MazeLayouts.txt).
+		DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
+
 		while (pLevel->nRooms < nRooms)
 		{
 			pRandomRoomEx = DRLGMAZE_GetRandomRoomExFromLevel(pLevel);
@@ -744,6 +760,9 @@ void __fastcall DRLGMAZE_GenerateLevel(D2DrlgLevelStrc* pLevel)
 		{
 			nRooms *= 2;
 		}
+
+		// DYNENV: grow over a cave map first (MazeLayouts.txt).
+		DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
 
 		while (pLevel->nRooms < nRooms)
 		{
@@ -1317,6 +1336,9 @@ void __fastcall DRLGMAZE_BuildBasicMaze(D2DrlgLevelStrc* pLevel)
 	{
 		nRooms *= 2;
 	}
+
+	// DYNENV: grow over a cave map first (MazeLayouts.txt).
+	DRLGDYN_GrowMazeLayout(pLevel, &nRooms);
 
 	for (int i = pLevel->nRooms; i < nRooms; i = pLevel->nRooms)
 	{

@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include "Drlg/D2DrlgDynamic.h"
 
 //1.10f: D2Common.0x6FDEA6FC
 //1.14d: 0x0096D66C
@@ -1815,8 +1816,9 @@ void __fastcall sub_6FD823C0(D2DrlgStrc* pDrlg, D2DrlgLinkStrc* pDrlgLink, int(_
 	{
 		pLevelDefBinRecord = DATATBLS_GetLevelDefRecord(pDrlgLink[i].nLevel);
 
-		pLevelLinkData.pLevelCoord[i].nWidth = pLevelDefBinRecord->dwSizeX[pDrlg->nDifficulty];
-		pLevelLinkData.pLevelCoord[i].nHeight = pLevelDefBinRecord->dwSizeY[pDrlg->nDifficulty];
+		// DYNENV: the level's size varies per game (LevelVariance.txt SizeMin/SizeMax).
+		pLevelLinkData.pLevelCoord[i].nWidth = DRLGDYN_ScaleLevelSize(pDrlg, pDrlgLink[i].nLevel, pLevelDefBinRecord->dwSizeX[pDrlg->nDifficulty], FALSE);
+		pLevelLinkData.pLevelCoord[i].nHeight = DRLGDYN_ScaleLevelSize(pDrlg, pDrlgLink[i].nLevel, pLevelDefBinRecord->dwSizeY[pDrlg->nDifficulty], TRUE);
 	}
 
 	nCounter = 0;
@@ -2813,7 +2815,11 @@ void __fastcall DRLGOUTPLACE_CreateOutdoorRoomEx(D2DrlgLevelStrc* pLevel, int nX
 	pDrlgRoom->pOutdoor->dwFlagsEx = dwOutdoorFlagsEx;
 
 	pLevelDefBinRecord = DATATBLS_GetLevelDefRecord(pLevel->nLevelId);
-	pDrlgRoom->pOutdoor->nSubType = pLevelDefBinRecord->dwSubType;
-	pDrlgRoom->pOutdoor->nSubTheme = pLevelDefBinRecord->dwSubTheme;
-	pDrlgRoom->pOutdoor->nSubThemePicked = DRLGTILESUB_PickSubThemes(pDrlgRoom, pLevelDefBinRecord->dwSubType, pLevelDefBinRecord->dwSubTheme);
+	// DYNENV: a biome band of the level uses another substitution set (LevelBiomes.txt).
+	int nSubType = pLevelDefBinRecord->dwSubType;
+	int nSubTheme = pLevelDefBinRecord->dwSubTheme;
+	DRLGDYN_ApplyBiome(pLevel, nX, nY, &nSubType, &nSubTheme);
+	pDrlgRoom->pOutdoor->nSubType = nSubType;
+	pDrlgRoom->pOutdoor->nSubTheme = nSubTheme;
+	pDrlgRoom->pOutdoor->nSubThemePicked = DRLGTILESUB_PickSubThemes(pDrlgRoom, nSubType, nSubTheme);
 }

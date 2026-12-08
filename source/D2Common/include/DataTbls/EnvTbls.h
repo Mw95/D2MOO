@@ -2,12 +2,16 @@
 
 // DYNENV: dynamic-environment tables (not in the original game).
 //
-// Four tab-separated tables in DATA\GLOBAL\EXCEL, each optional: when one is missing from the MPQs the stock copy compiled into
+// Tab-separated tables in DATA\GLOBAL\EXCEL, each optional: when one is missing from the MPQs the stock copy compiled into
 // D2Common is used instead (EnvDefaults.inc, written by D2Client's tools/gen_env_tables.py --d2moo).
 //   EnvCycles.txt      the day/night cycle sets (replaces the original normal, act 4 and eclipse tables)
 //   EnvLevelLight.txt  light per level or act (replaces the original act 4 intensities and the Rocky Summit override)
 //   Weather.txt        weather profiles (shared with D2Client; read by D2Game)
 //   LevelEnv.txt       which weather each level gets (shared with D2Client; read by D2Game)
+//   LevelShuffle.txt   side dungeons whose entrances are shuffled per game (Plan 4, Drlg/D2DrlgDynamic.h)
+//   LevelBiomes.txt    a band of a wilderness level that borrows another level's tile substitutions
+//   MazeLayouts.txt    maze levels grown over a cellular-automaton cave map instead of a random walk
+//   LevelVariance.txt  per-game ranges for a level's size and monster density, and its weather profile
 
 #include <D2BasicTypes.h>
 #include <Archive.h>
@@ -19,6 +23,10 @@ enum D2EnvTableId
 	ENVTABLE_LEVELENV,
 	ENVTABLE_CYCLES,
 	ENVTABLE_LEVELLIGHT,
+	ENVTABLE_LEVELSHUFFLE,
+	ENVTABLE_LEVELBIOMES,
+	ENVTABLE_MAZELAYOUTS,
+	ENVTABLE_LEVELVARIANCE,
 	NUM_ENVTABLES
 };
 

@@ -76,6 +76,8 @@ target_sources(${D2CommonImplName}
     src/Drlg/DrlgDrlgRoom.cpp
     src/Drlg/DrlgDrlgVer.cpp
     src/Drlg/DrlgDrlgWarp.cpp
+    src/Drlg/DrlgDynamic.cpp
+    src/Drlg/DrlgDynLayout.cpp
     src/Drlg/DrlgMaze.cpp
     src/Drlg/DrlgOutDesr.cpp
     src/Drlg/DrlgOutdoors.cpp
@@ -96,6 +98,8 @@ target_sources(${D2CommonImplName}
     include/Drlg/D2DrlgDrlgRoom.h
     include/Drlg/D2DrlgDrlgVer.h
     include/Drlg/D2DrlgDrlgWarp.h
+    include/Drlg/D2DrlgDynamic.h
+    include/Drlg/D2DrlgDynLayout.h
     include/Drlg/D2DrlgMaze.h
     include/Drlg/D2DrlgOutDesr.h
     include/Drlg/D2DrlgOutdoors.h

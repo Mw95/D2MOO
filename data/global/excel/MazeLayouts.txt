@@ -1,0 +1,12 @@
+Name	Level	Style	Fill	Steps	Birth	Survive	Rooms	*Comment
+Den of Evil	8	cave	50	2	5	4	100	
+Cave Level 1	9	cave	50	2	5	4	100	
+Cave Level 2	13	cave	50	2	5	4	110	
+Hole Level 1	11	cave	45	1	5	3	100	stringier
+Hole Level 2	15	cave	45	1	5	3	110	stringier
+Pit Level 1	12	cave	55	2	5	4	100	rounder
+Pit Level 2	16	cave	55	2	5	4	110	rounder
+Stony Tomb Level 1	55	cave	50	2	5	4	100	tomb corridors on a cave plan
+Stony Tomb Level 2	59	cave	50	2	5	4	100	
+Crystalline Passage	113	cave	50	2	5	4	100	
+Glacial Trail	115	cave	45	1	5	3	100	

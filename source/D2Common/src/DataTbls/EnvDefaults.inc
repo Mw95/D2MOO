@@ -80,3 +80,64 @@ static const char gszEnvDefaultEnvLevelLightTxt[] =
     "Plains of Despair\t105\t\t56\t\t1\t\t\t\t\t\r\n"
     "City of the Damned\t106\t\t48\t\t1\t\t\t\t\t\r\n"
     "Arreat Summit\t120\t\t200\t\t0\t245\t240\t255\t\tthe original bright summit\r\n";
+
+static const char gszEnvDefaultLevelShuffleTxt[] =
+    "Name\tGroup\tOutside\tInside\t*Comment\r\n"
+    "Den of Evil\tact1\t2\t8\tBlood Moor\r\n"
+    "Cave\tact1\t3\t9\tCold Plains\r\n"
+    "Hole\tact1\t6\t11\tBlack Marsh\r\n"
+    "Forgotten Tower\tact1\t6\t20\tBlack Marsh\r\n"
+    "Pit\tact1\t7\t12\tTamoe Highland\r\n"
+    "Stony Tomb\tact2\t41\t55\tRocky Waste\r\n"
+    "Ancient Tunnels\tact2\t44\t65\tLost City\r\n"
+    "Spider Cave\tact3\t76\t84\tSpider Forest\r\n"
+    "Swampy Pit\tact3\t78\t86\tFlayer Jungle\r\n"
+    "Ruined Temple\tact3\t80\t94\tKurast Bazaar\r\n"
+    "Disused Fane\tact3\t80\t95\tKurast Bazaar\r\n"
+    "Forgotten Reliquary\tact3\t81\t96\tUpper Kurast\r\n"
+    "Forgotten Temple\tact3\t81\t97\tUpper Kurast\r\n"
+    "Ruined Fane\tact3\t82\t98\tKurast Causeway\r\n"
+    "Disused Reliquary\tact3\t82\t99\tKurast Causeway\r\n"
+    "Drifter Cavern\tact5\t115\t116\tGlacial Trail\r\n"
+    "Icy Cellar\tact5\t118\t119\tAncients' Way\r\n";
+
+static const char gszEnvDefaultLevelBiomesTxt[] =
+    "Name\tLevel\tSide\tDepth\tChance\tSubFrom\tSubType\tSubTheme\t*Comment\r\n"
+    "Blood Moor woods\t2\tany\t30\t50\t5\t\t\ta strip of Dark Wood\r\n"
+    "Cold Plains marsh\t3\tany\t30\t50\t6\t\t\ta strip of Black Marsh\r\n"
+    "Stony Field highland\t4\tany\t30\t50\t7\t\t\ta strip of Tamoe Highland\r\n"
+    "Dark Wood clearing\t5\tany\t25\t40\t3\t\t\ta strip of Cold Plains\r\n"
+    "Black Marsh fields\t6\tany\t25\t40\t4\t\t\ta strip of Stony Field\r\n"
+    "Rocky Waste dunes\t41\tany\t30\t50\t42\t\t\ta strip of Dry Hills\r\n"
+    "Dry Hills oasis\t42\tany\t30\t40\t43\t\t\ta strip of Far Oasis\r\n"
+    "Far Oasis ruins\t43\tany\t30\t40\t44\t\t\ta strip of Lost City\r\n";
+
+static const char gszEnvDefaultMazeLayoutsTxt[] =
+    "Name\tLevel\tStyle\tFill\tSteps\tBirth\tSurvive\tRooms\t*Comment\r\n"
+    "Den of Evil\t8\tcave\t50\t2\t5\t4\t100\t\r\n"
+    "Cave Level 1\t9\tcave\t50\t2\t5\t4\t100\t\r\n"
+    "Cave Level 2\t13\tcave\t50\t2\t5\t4\t110\t\r\n"
+    "Hole Level 1\t11\tcave\t45\t1\t5\t3\t100\tstringier\r\n"
+    "Hole Level 2\t15\tcave\t45\t1\t5\t3\t110\tstringier\r\n"
+    "Pit Level 1\t12\tcave\t55\t2\t5\t4\t100\trounder\r\n"
+    "Pit Level 2\t16\tcave\t55\t2\t5\t4\t110\trounder\r\n"
+    "Stony Tomb Level 1\t55\tcave\t50\t2\t5\t4\t100\ttomb corridors on a cave plan\r\n"
+    "Stony Tomb Level 2\t59\tcave\t50\t2\t5\t4\t100\t\r\n"
+    "Crystalline Passage\t113\tcave\t50\t2\t5\t4\t100\t\r\n"
+    "Glacial Trail\t115\tcave\t45\t1\t5\t3\t100\t\r\n";
+
+static const char gszEnvDefaultLevelVarianceTxt[] =
+    "Name\tLevel\tSizeMin\tSizeMax\tDensityMin\tDensityMax\tWeather\t*Comment\r\n"
+    "Blood Moor\t2\t90\t110\t85\t120\t\t\r\n"
+    "Cold Plains\t3\t90\t115\t85\t125\tRain,Fog\t\r\n"
+    "Stony Field\t4\t90\t115\t85\t125\t\t\r\n"
+    "Dark Wood\t5\t90\t115\t90\t130\tRain,Fog\t\r\n"
+    "Black Marsh\t6\t90\t115\t90\t130\tFog,Storm\t\r\n"
+    "Tamoe Highland\t7\t90\t115\t90\t130\t\t\r\n"
+    "Rocky Waste\t41\t90\t115\t85\t125\tSandstorm,none\t\r\n"
+    "Dry Hills\t42\t90\t115\t85\t125\tSandstorm,none\t\r\n"
+    "Far Oasis\t43\t90\t115\t85\t125\t\t\r\n"
+    "Lost City\t44\t90\t110\t90\t130\tSandstorm,none\t\r\n"
+    "Bloody Foothills\t110\t100\t100\t85\t125\tSnow,Blizzard\tact 5 sizes are fixed by its linker\r\n"
+    "Frigid Highlands\t111\t100\t100\t85\t125\tSnow,Blizzard\t\r\n"
+    "Arreat Plateau\t112\t100\t100\t85\t125\tSnow,Blizzard\t\r\n";

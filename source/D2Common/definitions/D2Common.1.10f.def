@@ -1311,3 +1311,5 @@ EXPORTS
 	; DYNENV: dynamic-environment exports (not in the original game)
 	ENVTBLS_GetTable													@11400
 	ENVIRONMENT_GetMonsterDensityFromAct								@11401
+	DRLGDYN_GetDensityPercent											@11402
+	DRLGDYN_GetWeatherProfile											@11403

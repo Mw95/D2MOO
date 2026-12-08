@@ -1,0 +1,9 @@
+Name	Level	Side	Depth	Chance	SubFrom	SubType	SubTheme	*Comment
+Blood Moor woods	2	any	30	50	5			a strip of Dark Wood
+Cold Plains marsh	3	any	30	50	6			a strip of Black Marsh
+Stony Field highland	4	any	30	50	7			a strip of Tamoe Highland
+Dark Wood clearing	5	any	25	40	3			a strip of Cold Plains
+Black Marsh fields	6	any	25	40	4			a strip of Stony Field
+Rocky Waste dunes	41	any	30	50	42			a strip of Dry Hills
+Dry Hills oasis	42	any	30	40	43			a strip of Far Oasis
+Far Oasis ruins	43	any	30	40	44			a strip of Lost City

@@ -14,6 +14,7 @@
 #include "D2Seed.h"
 #include <D2CMP.h>
 #include <DataTbls/LevelsIds.h>
+#include "Drlg/D2DrlgDynamic.h"
 
 static_assert(DRLGROOMFLAG_HAS_WARP_0 == (1 << DRLGROOMFLAG_HAS_WARP_FIRST_BIT), "Warp first bit must match of DRLGROOMFLAG_HAS_WARP_0");
 static_assert(DRLGROOMFLAG_SUBSHRINE_ROW1 == (1 << DRLGROOMFLAG_SUBSHRINE_ROWS_FIRST_BIT), "Subshrines first bit must match of DRLGROOMFLAG_SUBSHRINE_ROW1");
@@ -80,6 +81,8 @@ D2DrlgStrc* __fastcall DRLG_AllocDrlg(D2DrlgActStrc* pAct, uint8_t nActNo, HD2AR
 
 	DRLGACTIVATE_InitializeRoomExStatusLists(pDrlg);
 	DRLGOUTPLACE_CreateLevelConnections(pDrlg, nActNo);
+	// DYNENV: side dungeons trade entrances per game (LevelShuffle.txt).
+	DRLGDYN_ShuffleSideAreas(pDrlg);
 
 	if (nTownLevelId != LEVEL_NONE)
 	{
